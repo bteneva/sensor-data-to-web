@@ -1,7 +1,6 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <project xmlns="http://apache.org"
-
->
+         xmlns:xsi="http://w3.org">
     <modelVersion>4.0.0</modelVersion>
 
     <groupId>bg.environment.monitoring</groupId>
@@ -21,20 +20,13 @@
             <artifactId>sqlite-jdbc</artifactId>
             <version>3.46.0.0</version>
         </dependency>
-        <dependencies>
-            <!-- Логър, за да спре грешката на SLF4J -->
-            <dependency>
-                <groupId>org.slf4j</groupId>
-                <artifactId>slf4j-simple</artifactId>
-                <version>2.0.12</version>
-            </dependency>
-            <!-- Сигурна версия на SQLite -->
-            <dependency>
-                <groupId>org.xerial</groupId>
-                <artifactId>sqlite-jdbc</artifactId>
-                <version>3.45.1.0</version>
-            </dependency>
-        </dependencies>
+
+        <!-- Логър, за да спре грешката на SLF4J -->
+        <dependency>
+            <groupId>org.slf4j</groupId>
+            <artifactId>slf4j-simple</artifactId>
+            <version>2.0.12</version>
+        </dependency>
 
         <!-- Google Gson за работа с JSON -->
         <dependency>
@@ -43,4 +35,45 @@
             <version>2.11.0</version>
         </dependency>
     </dependencies>
+    <!-- ... тук свършва </dependencies> ... -->
+
+    <build>
+        <plugins>
+            <plugin>
+                <groupId>org.apache.maven.plugins</groupId>
+                <artifactId>maven-shade-plugin</artifactId>
+                <version>3.5.1</version>
+                <executions>
+                    <execution>
+                        <phase>package</phase>
+                        <goals>
+                            <goal>shade</goal>
+                        </goals>
+                        <configuration>
+                            <transformers>
+                                <transformer implementation="org.apache.maven.plugins.shade.resource.ManifestResourceTransformer">
+                                    <!-- Указваме точния път до главния ви клас -->
+                                    <mainClass>bg.environment.monitoring.engine.SensorDataToWeb</mainClass>
+                                </transformer>
+                            </transformers>
+                            <!-- Филтър за сигурност, за да се избегнат грешки със сертификати на вградените библиотеки -->
+                            <filters>
+                                <filter>
+                                    <artifact>*:*</artifact>
+                                    <excludes>
+                                        <exclude>META-INF/*.SF</exclude>
+                                        <exclude>META-INF/*.DSA</exclude>
+                                        <exclude>META-INF/*.RSA</exclude>
+                                    </excludes>
+                                </filter>
+                            </filters>
+                        </configuration>
+                    </execution>
+                </executions>
+            </plugin>
+        </plugins>
+    </build>
+
 </project>
+
+
