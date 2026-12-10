@@ -171,7 +171,7 @@
 
     <!-- ТАБЛИЦА 1: ПРЕВИШЕНИЯ -->
     <div class="card">
-        <h3 class="alert-title">🚨 Извънредни превишения за последните 48 часа (Всички Станции)</h3>
+        <h3 class="alert-title">🚨 Извънредни превишения за последните 48 часа (Всички Станции): <span id="alerts-count">…</span></h3>
         <div id="alerts-container"></div>
     </div>
 
@@ -372,6 +372,8 @@ function refreshDashboard() {
                 // Връща true само ако името НЕ съдържа "Шатрово"
                 return !stationName.includes("Шатрово");
             });
+
+            document.getElementById('alerts-count').textContent = filteredAlerts.length;
 
             if (filteredAlerts.length === 0) {
                 alertsContainer.innerHTML = '<div class="no-alerts">🌱 През последните 48 часа няма замервания над екологичните норми на нито една станция.</div>';
