@@ -76,23 +76,25 @@ public class SensorDataToWeb {
                         exchange.getResponseHeaders().set("Content-Disposition", "attachment; filename=air_quality.db");
                         exchange.getResponseHeaders().set("Content-Type", "application/octet-stream");
 
-                        byte[] bytes = Files.readAllBytes(dbFile.toPath());
-                        exchange.sendResponseHeaders(200, bytes.length);
-                        try (OutputStream os = exchange.getResponseBody()) {
-                            os.write(bytes);
+                        // Стрийминг на файла на парчета (chunked), без зареждане в паметта
+                        exchange.sendResponseHeaders(200, 0);
+                        try (OutputStream os = exchange.getResponseBody();
+                             java.io.InputStream in = new java.io.FileInputStream(dbFile)) {
+                            in.transferTo(os);
                         }
                     } else {
                         // Ако файлът не е намерен (например локално)
                         String error = "Базата данни не е намерена на този път.";
-                        exchange.sendResponseHeaders(404, error.length());
+                        byte[] errBytes = error.getBytes(java.nio.charset.StandardCharsets.UTF_8);
+                        exchange.sendResponseHeaders(404, errBytes.length);
                         try (OutputStream os = exchange.getResponseBody()) {
-                            os.write(error.getBytes());
+                            os.write(errBytes);
                         }
                     }
                 }
             });
 
-            server.setExecutor(null); // ползва стандартния изпълнител
+            server.setExecutor(java.util.concurrent.Executors.newFixedThreadPool(4));
             server.start();
 
             System.out.println(getSofiaTime() + " 🌐 Уеб сървърът стартира успешно на порт: " + port);
