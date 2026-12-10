@@ -171,7 +171,7 @@
 
     <!-- ТАБЛИЦА 1: ПРЕВИШЕНИЯ -->
     <div class="card">
-        <h3 class="alert-title">🚨 Извънредни превишения за последните 48 часа (Всички Станции)</h3>
+        <h3 class="alert-title">🚨 Извънредни превишения за последните 48 часа (Всички Станции): <span id="alerts-count">…</span></h3>
         <div id="alerts-container"></div>
     </div>
 
@@ -212,6 +212,12 @@
     }
 
     // Определяне на цвят спрямо нивата на прахови частици
+    // Закръгляне до 2 знака след десетичната запетая (null/undefined -> "няма данни")
+    function round2(v) {
+        if (v === null || v === undefined || isNaN(v)) return "няма данни";
+        return Math.round((Number(v) + Number.EPSILON) * 100) / 100;
+    }
+
     function getRowColorClass(pm25, pm10) {
         if (pm25 > 50 || pm10 > 100) return 'row-critical';
         if (pm25 > 25 || pm10 > 50) return 'row-poor';
@@ -373,6 +379,8 @@ function refreshDashboard() {
                 return !stationName.includes("Шатрово");
             });
 
+            document.getElementById('alerts-count').textContent = filteredAlerts.length;
+
             if (filteredAlerts.length === 0) {
                 alertsContainer.innerHTML = '<div class="no-alerts">🌱 През последните 48 часа няма замервания над екологичните норми на нито една станция.</div>';
             } else {
@@ -389,8 +397,8 @@ function refreshDashboard() {
                     <tbody>`;
 
                 filteredAlerts.forEach(p => {
-                    let pm25Display = p.pm25 > 25 ? `<span class="badge">${p.pm25} µg/m³</span>` : p.pm25 + " µg/m³";
-                    let pm10Display = p.pm10 > 50 ? `<span class="badge">${p.pm10} µg/m³</span>` : p.pm10 + " µg/m³";
+                    let pm25Display = p.pm25 > 25 ? `<span class="badge">${round2(p.pm25)} µg/m³</span>` : round2(p.pm25) + " µg/m³";
+                    let pm10Display = p.pm10 > 50 ? `<span class="badge">${round2(p.pm10)} µg/m³</span>` : round2(p.pm10) + " µg/m³";
                     let stationName = p.station || "Неизвестна станция";
 
                       // 🌟 ВРЕМЕНЕН IF ФИЛТЪР ЗА ПРЕИМЕНУВАНЕ:
@@ -461,10 +469,10 @@ function refreshDashboard() {
                     <tr class="${rowClass}">
                         <td data-label="Станция"><span class="station-lbl">📍 ${stationName}</span></td>
                         <td data-label="Дата и час">📅 ${formattedTime}</td>
-                        <td data-label="PM2.5" style="${pm25Style}">${Math.round(r.pm25)} µg/m³</td>
-                        <td data-label="PM10" style="${pm10Style}">${Math.round(r.pm10)} µg/m³</td>
-                        <td data-label="Температура">🌡️ ${Math.round(r.temp)} °C</td>
-                        <td data-label="Влажност">💧 ${Math.round(r.humidity)} %</td>
+                        <td data-label="PM2.5" style="${pm25Style}">${round2(r.pm25)} µg/m³</td>
+                        <td data-label="PM10" style="${pm10Style}">${round2(r.pm10)} µg/m³</td>
+                        <td data-label="Температура">🌡️ ${round2(r.temp)} °C</td>
+                        <td data-label="Влажност">💧 ${round2(r.humidity)} %</td>
                         <td data-label="Посока на вятъра" class="wind-arrow-cell">${arrowHtml}</td>
                         <td data-label="Вятър">
                             <!-- Изписване на изчислената посока на екрана -->
