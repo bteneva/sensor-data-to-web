@@ -94,6 +94,8 @@ public class SensorDataToWeb {
                 }
             });
 
+            server.createContext("/api/station", new StationHistoryHandler());
+
             server.setExecutor(java.util.concurrent.Executors.newFixedThreadPool(4));
             server.start();
 
@@ -1123,6 +1125,86 @@ public class SensorDataToWeb {
             }
         }
     }
+    // =============================================================
+    // HTTP HANDLER ЗА ИСТОРИЯ НА СТАНЦИЯ: /api/station?name=...&limit=100&offset=0&alerts_only=1
+    // =============================================================
+    static class StationHistoryHandler implements HttpHandler {
+        @Override
+        public void handle(HttpExchange exchange) throws IOException {
+            exchange.getResponseHeaders().set("Content-Type", "application/json; charset=UTF-8");
+            if (!"GET".equalsIgnoreCase(exchange.getRequestMethod())) {
+                exchange.sendResponseHeaders(405, -1);
+                return;
+            }
+            Map<String, String> q = new HashMap<>();
+            String raw = exchange.getRequestURI().getRawQuery();
+            if (raw != null) {
+                for (String part : raw.split("&")) {
+                    int i = part.indexOf('=');
+                    if (i > 0) {
+                        q.put(part.substring(0, i), java.net.URLDecoder.decode(part.substring(i + 1), java.nio.charset.StandardCharsets.UTF_8));
+                    }
+                }
+            }
+            String name = q.get("name");
+            int limit = 100;
+            int offset = 0;
+            try { if (q.get("limit") != null) limit = Math.max(1, Math.min(500, Integer.parseInt(q.get("limit")))); } catch (NumberFormatException ignored) { }
+            try { if (q.get("offset") != null) offset = Math.max(0, Integer.parseInt(q.get("offset"))); } catch (NumberFormatException ignored) { }
+            boolean alertsOnly = "1".equals(q.get("alerts_only"));
+
+            byte[] body;
+            int status = 200;
+            if (name == null || name.isEmpty()) {
+                status = 400;
+                body = "{\"error\":\"missing name\"}".getBytes(java.nio.charset.StandardCharsets.UTF_8);
+            } else {
+                String where = "WHERE station_name = ?" + (alertsOnly ? " AND (pm25 > 25.0 OR pm10 > 50.0)" : "");
+                List<Map<String, Object>> rows = new ArrayList<>();
+                int total = 0;
+                try (Connection conn = DriverManager.getConnection(DB_URL)) {
+                    try (java.sql.PreparedStatement ps = conn.prepareStatement("SELECT COUNT(*) FROM pollution " + where)) {
+                        ps.setString(1, name);
+                        try (ResultSet rs = ps.executeQuery()) { if (rs.next()) total = rs.getInt(1); }
+                    }
+                    try (java.sql.PreparedStatement ps = conn.prepareStatement(
+                            "SELECT timestamp, pm25, pm10, temp, humidity, pressure, wind_dir, wind_speed, wind_degree " +
+                                    "FROM pollution " + where + " ORDER BY timestamp DESC LIMIT ? OFFSET ?")) {
+                        ps.setString(1, name);
+                        ps.setInt(2, limit);
+                        ps.setInt(3, offset);
+                        try (ResultSet rs = ps.executeQuery()) {
+                            while (rs.next()) {
+                                Map<String, Object> row = new HashMap<>();
+                                row.put("timestamp", rs.getString("timestamp"));
+                                row.put("pm25", nullableDouble(rs, "pm25"));
+                                row.put("pm10", nullableDouble(rs, "pm10"));
+                                row.put("temp", nullableDouble(rs, "temp"));
+                                row.put("humidity", nullableDouble(rs, "humidity"));
+                                row.put("pressure", nullableDouble(rs, "pressure"));
+                                row.put("wind_dir", rs.getString("wind_dir"));
+                                row.put("wind_speed", nullableDouble(rs, "wind_speed"));
+                                row.put("wind_degree", nullableDouble(rs, "wind_degree"));
+                                rows.add(row);
+                            }
+                        }
+                    }
+                    Map<String, Object> resp = new HashMap<>();
+                    resp.put("station", name);
+                    resp.put("total", total);
+                    resp.put("offset", offset);
+                    resp.put("rows", rows);
+                    body = new Gson().toJson(resp).getBytes(java.nio.charset.StandardCharsets.UTF_8);
+                } catch (Exception e) {
+                    status = 500;
+                    body = "{\"error\":\"db error\"}".getBytes(java.nio.charset.StandardCharsets.UTF_8);
+                }
+            }
+            exchange.sendResponseHeaders(status, body.length);
+            try (OutputStream os = exchange.getResponseBody()) { os.write(body); }
+        }
+    }
+
     // =============================================================
     // HTTP HANDLER ЗА СТАТИЧНИ ФАЙЛОВЕ (index.html, script.js и др.)
     // =============================================================

@@ -23,6 +23,8 @@
         .row-critical { background-color: #fde8e8 !important; border-left: 5px solid #e74c3c; } /* Тъмно червено */
 
         .badge { background: #e74c3c; color: white; padding: 3px 8px; border-radius: 4px; font-size: 13px; font-weight: bold; }
+        a.station-link { text-decoration: none; cursor: pointer; display: inline-block; }
+        a.station-link:hover { background: #d6eaf8; border-color: #85c1e9; }
         .station-lbl { font-weight: bold; color: #2c3e50; background: #eaf2f8; padding: 5px 10px; border-radius: 6px; font-size: 13px; border: 1px solid #d4e6f1; }
         .no-alerts { padding: 15px; text-align: center; color: #27ae60; font-weight: bold; background: #f0fdf4; border-radius: 6px; }
         .update-ts { font-size: 12px; color: #888; text-align: center; margin-top: 10px; }
@@ -409,7 +411,7 @@ function refreshDashboard() {
                     let windHtml = getWindWidget(p.wind_dir, p.wind_speed, p.wind_degree, { speedAsWords: true });
 
                     htmlAlerts += `<tr class="${rowClass}">
-                        <td data-label="Станция"><span class="station-lbl">📍 ${stationName}</span></td>
+                        <td data-label="Станция"><a class="station-lbl station-link" href="station.html?name=${encodeURIComponent(p.station)}">📍 ${stationName}</a></td>
                         <td data-label="Дата и час"><strong>${formattedTime}</strong></td>
                         <td data-label="PM2.5 (норма 25)">${pm25Display}</td>
                         <td data-label="PM10 (норма 50)">${pm10Display}</td>
@@ -467,7 +469,7 @@ function refreshDashboard() {
 
                     htmlRecent += `
                     <tr class="${rowClass}">
-                        <td data-label="Станция"><span class="station-lbl">📍 ${stationName}</span></td>
+                        <td data-label="Станция"><a class="station-lbl station-link" href="station.html?name=${encodeURIComponent(r.station)}">📍 ${stationName}</a></td>
                         <td data-label="Дата и час">📅 ${formattedTime}</td>
                         <td data-label="PM2.5" style="${pm25Style}">${round2(r.pm25)} µg/m³</td>
                         <td data-label="PM10" style="${pm10Style}">${round2(r.pm10)} µg/m³</td>
