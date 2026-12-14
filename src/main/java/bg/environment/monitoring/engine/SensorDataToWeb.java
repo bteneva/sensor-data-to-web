@@ -107,6 +107,21 @@ public class SensorDataToWeb {
                 } catch (IOException e) {
                     sb.append("Грешка: ").append(e.getMessage());
                 }
+                // Диагностика: заето място на ниво файлова система
+                for (String cmd : new String[]{
+                        "df -k /app/data",
+                        "ls -laR /app/data",
+                        "du -ax --max-depth=2 /app/data",
+                        "du -sk /app /app/data"}) {
+                    sb.append("\n$ ").append(cmd).append("\n");
+                    try {
+                        Process pr = new ProcessBuilder("sh", "-c", cmd + " 2>&1").redirectErrorStream(true).start();
+                        sb.append(new String(pr.getInputStream().readAllBytes(), java.nio.charset.StandardCharsets.UTF_8));
+                        pr.waitFor();
+                    } catch (Exception e) {
+                        sb.append("Грешка: ").append(e.getMessage()).append("\n");
+                    }
+                }
                 byte[] out = sb.toString().getBytes(java.nio.charset.StandardCharsets.UTF_8);
                 exchange.getResponseHeaders().set("Content-Type", "text/plain; charset=utf-8");
                 exchange.sendResponseHeaders(200, out.length);
