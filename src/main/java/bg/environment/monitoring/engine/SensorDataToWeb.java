@@ -95,6 +95,7 @@ public class SensorDataToWeb {
             });
 
             server.createContext("/api/station", new StationHistoryHandler());
+            server.createContext("/api/current", new CurrentHandler());
 
             // ВРЕМЕННО: списък на файловете в /app/data с размери (за диагностика на заетото място)
             server.createContext("/list-data", exchange -> {
@@ -1157,6 +1158,90 @@ public class SensorDataToWeb {
             }
         }
     }
+    // =============================================================
+    // HTTP HANDLER ЗА НАЧАЛНАТА СТРАНИЦА: /api/current
+    // Последни 3 измервания по станции, групирани по населени места,
+    // и средночасови SO2/NO2 (последния час) от станция ТЕЦ Бобов дол.
+    // =============================================================
+    static class CurrentHandler implements HttpHandler {
+        private static final String[][] PLACES = {
+                {"Големо село", "Големо село 1 (H82)", "Големо село 2 (N321)"},
+                {"Баланово", "Баланово (N330)"},
+                {"Шатрово", "Шатрово (N329)"},
+                {"Мало село", "Мало/Големо село - ТЕЦ (97673)"},
+                {"Дупница", "Дупница - Град (43449)"}
+        };
+
+        @Override
+        public void handle(HttpExchange exchange) throws IOException {
+            exchange.getResponseHeaders().set("Content-Type", "application/json; charset=UTF-8");
+            if (!"GET".equalsIgnoreCase(exchange.getRequestMethod())) {
+                exchange.sendResponseHeaders(405, -1);
+                return;
+            }
+            byte[] body;
+            int status = 200;
+            try (Connection conn = DriverManager.getConnection(DB_URL)) {
+                List<Map<String, Object>> places = new ArrayList<>();
+                try (java.sql.PreparedStatement ps = conn.prepareStatement(
+                        "SELECT timestamp, pm25, pm10 FROM pollution WHERE station_name = ? ORDER BY timestamp DESC LIMIT 3")) {
+                    for (String[] place : PLACES) {
+                        List<Map<String, Object>> stations = new ArrayList<>();
+                        for (int i = 1; i < place.length; i++) {
+                            List<Map<String, Object>> rows = new ArrayList<>();
+                            ps.setString(1, place[i]);
+                            try (ResultSet rs = ps.executeQuery()) {
+                                while (rs.next()) {
+                                    Map<String, Object> r = new HashMap<>();
+                                    r.put("timestamp", rs.getString("timestamp"));
+                                    r.put("pm25", nullableDouble(rs, "pm25"));
+                                    r.put("pm10", nullableDouble(rs, "pm10"));
+                                    rows.add(r);
+                                }
+                            }
+                            Map<String, Object> st = new HashMap<>();
+                            st.put("station", place[i]);
+                            st.put("rows", rows);
+                            stations.add(st);
+                        }
+                        Map<String, Object> pl = new HashMap<>();
+                        pl.put("name", place[0]);
+                        pl.put("stations", stations);
+                        places.add(pl);
+                    }
+                }
+
+                // Средночасови SO2/NO2 за последния час (часът в БД е българско време)
+                String cutoff = LocalDateTime.now(BG_ZONE).minusHours(1)
+                        .format(java.time.format.DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss"));
+                Map<String, Object> hourly = new HashMap<>();
+                try (java.sql.PreparedStatement ps = conn.prepareStatement(
+                        "SELECT AVG(so2) AS so2, AVG(no2) AS no2, COUNT(*) AS n, MAX(timestamp) AS last_ts " +
+                                "FROM pollution WHERE station_name = 'ТЕЦ Бобов дол - Големо село' AND timestamp >= ?")) {
+                    ps.setString(1, cutoff);
+                    try (ResultSet rs = ps.executeQuery()) {
+                        if (rs.next() && rs.getInt("n") > 0) {
+                            hourly.put("so2", nullableDouble(rs, "so2"));
+                            hourly.put("no2", nullableDouble(rs, "no2"));
+                            hourly.put("samples", rs.getInt("n"));
+                            hourly.put("last_timestamp", rs.getString("last_ts"));
+                        }
+                    }
+                }
+
+                Map<String, Object> resp = new HashMap<>();
+                resp.put("places", places);
+                resp.put("hourly", hourly);
+                body = new Gson().toJson(resp).getBytes(java.nio.charset.StandardCharsets.UTF_8);
+            } catch (Exception e) {
+                status = 500;
+                body = "{\"error\":\"db error\"}".getBytes(java.nio.charset.StandardCharsets.UTF_8);
+            }
+            exchange.sendResponseHeaders(status, body.length);
+            try (OutputStream os = exchange.getResponseBody()) { os.write(body); }
+        }
+    }
+
     // =============================================================
     // HTTP HANDLER ЗА ИСТОРИЯ НА СТАНЦИЯ: /api/station?name=...&limit=100&offset=0&alerts_only=1
     // =============================================================

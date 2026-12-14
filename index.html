@@ -25,6 +25,12 @@
         .badge { background: #e74c3c; color: white; padding: 3px 8px; border-radius: 4px; font-size: 13px; font-weight: bold; }
         a.station-link { text-decoration: none; cursor: pointer; display: inline-block; }
         a.station-link:hover { background: #d6eaf8; border-color: #85c1e9; }
+        .places-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 15px; }
+        .place-box { border: 1px solid #e1e8ed; border-radius: 10px; padding: 12px 15px; background: #fcfdfe; }
+        .place-box h4 { margin: 0 0 8px; color: #2c3e50; }
+        .place-box table { margin-bottom: 8px; }
+        .hourly-box { background: #eaf2f8; border: 1px solid #d4e6f1; border-radius: 10px; padding: 12px 15px; margin-bottom: 15px; font-weight: bold; color: #2c3e50; }
+        .hourly-box span.val { color: #2980b9; }
         .station-lbl { font-weight: bold; color: #2c3e50; background: #eaf2f8; padding: 5px 10px; border-radius: 6px; font-size: 13px; border: 1px solid #d4e6f1; }
         .no-alerts { padding: 15px; text-align: center; color: #27ae60; font-weight: bold; background: #f0fdf4; border-radius: 6px; }
         .update-ts { font-size: 12px; color: #888; text-align: center; margin-top: 10px; }
@@ -169,6 +175,13 @@
         <h2>⚠️ Граждански Мониторинг на Въздуха - с. Големо село, с. Мало село, гр. Дупница, с. Баланово и с. Шатрово</h2>
         <p style="text-align:center; color:#666;">Паралелно проследяване на независими измервателни станции около ТЕЦ-а (H82, N321, N330, N329, SDS011-43449, SDS011-97673)</p>
         <div id="last-updated-container" class="update-ts"></div>
+    </div>
+
+    <!-- ТЕКУЩИ ИЗМЕРВАНИЯ ПО НАСЕЛЕНИ МЕСТА -->
+    <div class="card">
+        <h3 class="recent-title">🏘️ Текущи измервания по населени места</h3>
+        <div id="hourly-container"></div>
+        <div id="places-container" class="places-grid">Зареждане…</div>
     </div>
 
     <!-- ТАБЛИЦА 1: ПРЕВИШЕНИЯ -->
@@ -494,6 +507,41 @@ function refreshDashboard() {
     // Стартиране на таблото
     refreshDashboard();
     setInterval(refreshDashboard, 5000);
+    // ===== Текущи измервания по населени места (/api/current) =====
+    function loadCurrent() {
+        fetch('/api/current')
+            .then(res => res.json())
+            .then(d => {
+                if (d.error) throw new Error(d.error);
+                const h = d.hourly || {};
+                const hc = document.getElementById('hourly-container');
+                hc.innerHTML = (h.so2 !== undefined || h.no2 !== undefined)
+                    ? `<div class="hourly-box">Средночасова за последния час: SO₂ <span class="val">${round2(h.so2)} µg/m³</span> | NO₂ <span class="val">${round2(h.no2)} µg/m³</span></div>`
+                    : `<div class="hourly-box">Средночасова за последния час: няма данни</div>`;
+
+                document.getElementById('places-container').innerHTML = d.places.map(pl => {
+                    const stationsHtml = pl.stations.map(st => {
+                        const rowsHtml = st.rows.length === 0
+                            ? '<tr><td colspan="3">Няма данни</td></tr>'
+                            : st.rows.map(r => {
+                                const s25 = r.pm25 > 25 ? 'color:#e74c3c;font-weight:bold;' : 'color:#27ae60;';
+                                const s10 = r.pm10 > 50 ? 'color:#e74c3c;font-weight:bold;' : 'color:#27ae60;';
+                                return `<tr>
+                                    <td>${formatBulgarianDateTime(r.timestamp)}</td>
+                                    <td style="${s25}">${round2(r.pm25)}</td>
+                                    <td style="${s10}">${round2(r.pm10)}</td></tr>`;
+                            }).join('');
+                        return `<a class="station-lbl station-link" href="station.html?name=${encodeURIComponent(st.station)}">📍 ${st.station}</a>
+                            <table><thead><tr><th>Час</th><th>PM2.5</th><th>PM10</th></tr></thead><tbody>${rowsHtml}</tbody></table>`;
+                    }).join('');
+                    return `<div class="place-box"><h4>${pl.name}</h4>${stationsHtml}</div>`;
+                }).join('');
+            })
+            .catch(e => { document.getElementById('places-container').textContent = 'Грешка при зареждане: ' + e.message; });
+    }
+    loadCurrent();
+    setInterval(loadCurrent, 30000);
+
 </script>
 </body>
 </html>
