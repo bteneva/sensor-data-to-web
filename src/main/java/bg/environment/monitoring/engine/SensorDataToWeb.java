@@ -96,6 +96,23 @@ public class SensorDataToWeb {
 
             server.createContext("/api/station", new StationHistoryHandler());
 
+            // ВРЕМЕННО: списък на файловете в /app/data с размери (за диагностика на заетото място)
+            server.createContext("/list-data", exchange -> {
+                StringBuilder sb = new StringBuilder();
+                try (java.util.stream.Stream<java.nio.file.Path> st = Files.walk(java.nio.file.Paths.get("/app/data"))) {
+                    st.filter(Files::isRegularFile).forEach(f -> {
+                        try { sb.append(Files.size(f)).append("\t").append(f).append("\n"); }
+                        catch (IOException ignored) { }
+                    });
+                } catch (IOException e) {
+                    sb.append("Грешка: ").append(e.getMessage());
+                }
+                byte[] out = sb.toString().getBytes(java.nio.charset.StandardCharsets.UTF_8);
+                exchange.getResponseHeaders().set("Content-Type", "text/plain; charset=utf-8");
+                exchange.sendResponseHeaders(200, out.length);
+                try (OutputStream os = exchange.getResponseBody()) { os.write(out); }
+            });
+
             server.setExecutor(java.util.concurrent.Executors.newFixedThreadPool(4));
             server.start();
 
