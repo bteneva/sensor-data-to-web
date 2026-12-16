@@ -25,7 +25,9 @@
         .badge { background: #e74c3c; color: white; padding: 3px 8px; border-radius: 4px; font-size: 13px; font-weight: bold; }
         a.station-link { text-decoration: none; cursor: pointer; display: inline-block; }
         a.station-link:hover { background: #d6eaf8; border-color: #85c1e9; }
-        .places-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 15px; }
+        .places-grid { display: flex; flex-wrap: wrap; gap: 15px; align-items: flex-start; }
+        .places-main { flex: 1 1 320px; min-width: 0; }
+        .places-side { flex: 3 1 640px; min-width: 0; display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 15px; }
         .place-box { border: 1px solid #e1e8ed; border-radius: 10px; padding: 12px 15px; background: #fcfdfe; }
         .place-box h4 { margin: 0 0 8px; color: #2c3e50; }
         .place-box table { margin-bottom: 8px; }
@@ -519,7 +521,7 @@ function refreshDashboard() {
                     ? `<div class="hourly-box">Средночасова за последния час: SO₂ <span class="val">${round2(h.so2)} µg/m³</span> | NO₂ <span class="val">${round2(h.no2)} µg/m³</span></div>`
                     : `<div class="hourly-box">Средночасова за последния час: няма данни</div>`;
 
-                document.getElementById('places-container').innerHTML = d.places.map(pl => {
+                const placeBoxes = d.places.map(pl => {
                     const stationsHtml = pl.stations.map(st => {
                         const rowsHtml = st.rows.length === 0
                             ? '<tr><td colspan="3">Няма данни</td></tr>'
@@ -535,7 +537,10 @@ function refreshDashboard() {
                             <table><thead><tr><th>Час</th><th>PM2.5</th><th>PM10</th></tr></thead><tbody>${rowsHtml}</tbody></table>`;
                     }).join('');
                     return `<div class="place-box"><h4>${pl.name}</h4>${stationsHtml}</div>`;
-                }).join('');
+                });
+                // Големо село отляво, останалите населени места отдясно
+                document.getElementById('places-container').innerHTML =
+                    `<div class="places-main">${placeBoxes[0]}</div><div class="places-side">${placeBoxes.slice(1).join('')}</div>`;
             })
             .catch(e => { document.getElementById('places-container').textContent = 'Грешка при зареждане: ' + e.message; });
     }
