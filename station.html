@@ -1,0 +1,100 @@
+<!DOCTYPE html>
+<html lang="bg">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>История на станция</title>
+    <style>
+        body { font-family: 'Segoe UI', Arial, sans-serif; background: #f4f6f9; margin: 30px; color: #333; }
+        .container { max-width: 1100px; margin: auto; }
+        .card { background: white; padding: 25px; border-radius: 12px; box-shadow: 0 4px 12px rgba(0,0,0,0.06); margin-bottom: 25px; }
+        h2 { margin-top: 0; color: #2c3e50; }
+        a.back { display: inline-block; margin-bottom: 15px; color: #2980b9; text-decoration: none; font-weight: bold; }
+        .controls { display: flex; gap: 15px; align-items: center; flex-wrap: wrap; margin-bottom: 15px; }
+        .controls label { cursor: pointer; }
+        .table-wrap { overflow-x: auto; }
+        table { width: 100%; border-collapse: collapse; }
+        th, td { padding: 8px 10px; text-align: left; border-bottom: 1px solid #eee; white-space: nowrap; }
+        th { background: #f8f9fa; color: #2c3e50; }
+        tr.alert { background: #fdecea; }
+        .over { color: #e74c3c; font-weight: bold; }
+        .ok { color: #27ae60; }
+        button { padding: 10px 20px; border: 0; border-radius: 6px; background: #2980b9; color: white; font-size: 15px; cursor: pointer; }
+        button:disabled { background: #aab7c4; cursor: default; }
+        #status { color: #666; }
+        @media (max-width: 600px) { body { margin: 10px; } .card { padding: 15px; } }
+    </style>
+</head>
+<body>
+<div class="container">
+    <a class="back" href="/">← Към всички станции</a>
+    <div class="card">
+        <h2 id="title">📍 …</h2>
+        <div class="controls">
+            <label><input type="checkbox" id="alerts-only"> Само превишения</label>
+            <span id="status"></span>
+        </div>
+        <div class="table-wrap">
+            <table>
+                <thead><tr>
+                    <th>Дата и час</th><th>PM2.5 (норма 25)</th><th>PM10 (норма 50)</th>
+                    <th>Температура</th><th>Влажност</th><th>Налягане</th><th>Вятър</th>
+                </tr></thead>
+                <tbody id="rows"></tbody>
+            </table>
+        </div>
+        <p><button id="more" disabled>Покажи още</button></p>
+    </div>
+</div>
+<script>
+    const PAGE = 100;
+    const station = new URLSearchParams(location.search).get('name') || '';
+    let offset = 0, total = 0;
+
+    const r2 = v => (v === null || v === undefined || isNaN(v)) ? '—' : Math.round((Number(v) + Number.EPSILON) * 100) / 100;
+    const esc = s => String(s ?? '').replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+
+    function fmtTime(ts) {
+        const m = /^(\d{4})-(\d{2})-(\d{2}) (\d{2}):(\d{2})/.exec(ts || '');
+        return m ? `${m[3]}.${m[2]}.${m[1]} г. | ${m[4]}:${m[5]} ч.` : esc(ts);
+    }
+
+    function load(reset) {
+        if (reset) { offset = 0; document.getElementById('rows').innerHTML = ''; }
+        const onlyAlerts = document.getElementById('alerts-only').checked;
+        const btn = document.getElementById('more');
+        btn.disabled = true;
+        fetch(`/api/station?name=${encodeURIComponent(station)}&limit=${PAGE}&offset=${offset}` + (onlyAlerts ? '&alerts_only=1' : ''))
+            .then(r => r.json())
+            .then(d => {
+                if (d.error) throw new Error(d.error);
+                total = d.total;
+                const tbody = document.getElementById('rows');
+                tbody.insertAdjacentHTML('beforeend', d.rows.map(r => {
+                    const a25 = r.pm25 > 25, a10 = r.pm10 > 50;
+                    const wind = [r.wind_dir, r.wind_speed != null ? Number(r.wind_speed).toFixed(1) + ' km/h' : ''].filter(Boolean).join(' ');
+                    return `<tr class="${a25 || a10 ? 'alert' : ''}">
+                        <td>${fmtTime(r.timestamp)}</td>
+                        <td class="${a25 ? 'over' : 'ok'}">${r2(r.pm25)} µg/m³</td>
+                        <td class="${a10 ? 'over' : 'ok'}">${r2(r.pm10)} µg/m³</td>
+                        <td>${r.temp != null ? r2(r.temp) + ' °C' : '—'}</td>
+                        <td>${r.humidity != null ? r2(r.humidity) + ' %' : '—'}</td>
+                        <td>${r.pressure != null ? r2(r.pressure) + ' hPa' : '—'}</td>
+                        <td>${esc(wind) || '—'}</td></tr>`;
+                }).join(''));
+                offset += d.rows.length;
+                document.getElementById('status').textContent =
+                    `Показани ${offset} от ${total} ${onlyAlerts ? 'превишения' : 'записа'}, най-новите първи`;
+                btn.disabled = offset >= total;
+            })
+            .catch(e => { document.getElementById('status').textContent = 'Грешка при зареждане: ' + e.message; });
+    }
+
+    document.getElementById('title').textContent = '📍 ' + station;
+    document.title = station + ' – история';
+    document.getElementById('more').addEventListener('click', () => load(false));
+    document.getElementById('alerts-only').addEventListener('change', () => load(true));
+    load(true);
+</script>
+</body>
+</html>
