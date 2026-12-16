@@ -1237,9 +1237,25 @@ public class SensorDataToWeb {
                     }
                 }
 
+                // Последни (актуални) SO2/NO2 от станция ТЕЦ Бобов дол
+                Map<String, Object> latest = new HashMap<>();
+                try (java.sql.PreparedStatement ps = conn.prepareStatement(
+                        "SELECT timestamp, so2, no2 FROM pollution " +
+                                "WHERE station_name = 'ТЕЦ Бобов дол - Големо село' AND (so2 IS NOT NULL OR no2 IS NOT NULL) " +
+                                "ORDER BY timestamp DESC LIMIT 1")) {
+                    try (ResultSet rs = ps.executeQuery()) {
+                        if (rs.next()) {
+                            latest.put("so2", nullableDouble(rs, "so2"));
+                            latest.put("no2", nullableDouble(rs, "no2"));
+                            latest.put("timestamp", rs.getString("timestamp"));
+                        }
+                    }
+                }
+
                 Map<String, Object> resp = new HashMap<>();
                 resp.put("places", places);
                 resp.put("hourly", hourly);
+                resp.put("latest", latest);
                 body = new Gson().toJson(resp).getBytes(java.nio.charset.StandardCharsets.UTF_8);
             } catch (Exception e) {
                 status = 500;

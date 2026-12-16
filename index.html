@@ -517,9 +517,18 @@ function refreshDashboard() {
                 if (d.error) throw new Error(d.error);
                 const h = d.hourly || {};
                 const hc = document.getElementById('hourly-container');
-                hc.innerHTML = (h.so2 !== undefined || h.no2 !== undefined)
-                    ? `<div class="hourly-box">Средночасова за последния час: SO₂ <span class="val">${round2(h.so2)} µg/m³</span> | NO₂ <span class="val">${round2(h.no2)} µg/m³</span></div>`
-                    : `<div class="hourly-box">Средночасова за последния час: няма данни</div>`;
+                const lt = d.latest || {};
+                // Цветово оцветяване: червено >= червен праг, жълто >= 100
+                const lvl = (v, red) => (v === null || v === undefined) ? '' :
+                    (v >= red ? 'background:#e74c3c;color:#fff;' : (v >= 100 ? 'background:#f1c40f;color:#2c3e50;' : ''));
+                const chip = (label, v, red) => `<span class="val" style="padding:2px 8px;border-radius:6px;${lvl(v, red)}">${label} ${round2(v)} µg/m³</span>`;
+                const hourlyHtml = (h.so2 !== undefined || h.no2 !== undefined)
+                    ? `Средночасова за последния час: ${chip('SO₂', h.so2, 350)} | ${chip('NO₂', h.no2, 200)}`
+                    : `Средночасова за последния час: няма данни`;
+                const latestHtml = (lt.so2 !== undefined || lt.no2 !== undefined)
+                    ? `Актуални: ${chip('SO₂', lt.so2, 350)} | ${chip('NO₂', lt.no2, 200)}`
+                    : `Актуални: няма данни`;
+                hc.innerHTML = `<div class="hourly-box" style="display:flex;flex-wrap:wrap;gap:10px 40px;"><div>${hourlyHtml}</div><div>${latestHtml}</div></div>`;
 
                 const placeBoxes = d.places.map(pl => {
                     const stationsHtml = pl.stations.map(st => {
