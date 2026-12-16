@@ -1165,7 +1165,7 @@ public class SensorDataToWeb {
     // =============================================================
     static class CurrentHandler implements HttpHandler {
         private static final String[][] PLACES = {
-                {"Големо село", "Големо село 1 (H82)", "Големо село 2 (N321)"},
+                {"Големо село", "Големо село 1 (H82)", "Големо село 2 (N321)", "ТЕЦ Бобов дол - Големо село"},
                 {"Баланово", "Баланово (N330)"},
                 {"Шатрово", "Шатрово (N329)"},
                 {"Мало село", "Мало/Големо село - ТЕЦ (97673)"},
@@ -1184,13 +1184,21 @@ public class SensorDataToWeb {
             try (Connection conn = DriverManager.getConnection(DB_URL)) {
                 List<Map<String, Object>> places = new ArrayList<>();
                 try (java.sql.PreparedStatement ps = conn.prepareStatement(
-                        "SELECT timestamp, pm25, pm10 FROM pollution WHERE station_name = ? ORDER BY timestamp DESC LIMIT 3")) {
+                        "SELECT timestamp, pm25, pm10 FROM pollution WHERE station_name = ? ORDER BY timestamp DESC LIMIT 3");
+                     java.sql.PreparedStatement bobovPs = conn.prepareStatement(
+                        "SELECT strftime('%Y-%m-%d %H:', timestamp) || printf('%02d', (CAST(strftime('%M', timestamp) AS INTEGER) / 5) * 5) || ':00' AS timestamp, " +
+                                "AVG(pm25) AS pm25, AVG(pm10) AS pm10 " +
+                                "FROM pollution WHERE station_name = ? AND timestamp >= datetime('now', '-3 hours', 'localtime') " +
+                                "GROUP BY strftime('%Y-%m-%d %H:', timestamp), (CAST(strftime('%M', timestamp) AS INTEGER) / 5) " +
+                                "HAVING COUNT(*) = 5 ORDER BY timestamp DESC LIMIT 3")) {
                     for (String[] place : PLACES) {
                         List<Map<String, Object>> stations = new ArrayList<>();
                         for (int i = 1; i < place.length; i++) {
                             List<Map<String, Object>> rows = new ArrayList<>();
-                            ps.setString(1, place[i]);
-                            try (ResultSet rs = ps.executeQuery()) {
+                            boolean bobov = "ТЕЦ Бобов дол - Големо село".equals(place[i]);
+                            java.sql.PreparedStatement q = bobov ? bobovPs : ps;
+                            q.setString(1, place[i]);
+                            try (ResultSet rs = q.executeQuery()) {
                                 while (rs.next()) {
                                     Map<String, Object> r = new HashMap<>();
                                     r.put("timestamp", rs.getString("timestamp"));
