@@ -37,6 +37,8 @@
         .hourly-box { background: #eaf2f8; border: 1px solid #d4e6f1; border-radius: 10px; padding: 12px 15px; margin-bottom: 15px; font-weight: bold; color: #2c3e50; }
         .hourly-box span.val { color: #2980b9; }
         .station-lbl { font-weight: bold; color: #2c3e50; background: #eaf2f8; padding: 5px 10px; border-radius: 6px; font-size: 13px; border: 1px solid #d4e6f1; }
+        .all-alerts-btn { display: inline-block; padding: 10px 20px; border-radius: 6px; background: #e74c3c; color: #fff; text-decoration: none; font-weight: bold; }
+        .all-alerts-btn:hover { background: #c0392b; }
         .realtime-btn { display: inline-block; padding: 10px 20px; border-radius: 6px; background: #3498db; color: #fff; text-decoration: none; font-weight: bold; }
         .realtime-btn:hover { background: #2980b9; }
         .no-alerts { padding: 15px; text-align: center; color: #27ae60; font-weight: bold; background: #f0fdf4; border-radius: 6px; }
@@ -419,7 +421,7 @@ function refreshDashboard() {
                     </thead>
                     <tbody>`;
 
-                filteredAlerts.forEach(p => {
+                filteredAlerts.slice(0, 10).forEach(p => {
                     let pm25Display = p.pm25 > 25 ? `<span class="badge">${round2(p.pm25)} µg/m³</span>` : round2(p.pm25) + " µg/m³";
                     let pm10Display = p.pm10 > 50 ? `<span class="badge">${round2(p.pm10)} µg/m³</span>` : round2(p.pm10) + " µg/m³";
                     let stationName = p.station || "Неизвестна станция";
@@ -440,6 +442,7 @@ function refreshDashboard() {
                     </tr>`;
                 });
                 htmlAlerts += '</tbody></table>';
+                htmlAlerts += `<p style="text-align:center;margin:15px 0 0;"><a class="all-alerts-btn" href="alerts.html">Виж всички превишения за последните 48 часа (${filteredAlerts.length})</a></p>`;
                 alertsContainer.innerHTML = htmlAlerts;
             }
 
