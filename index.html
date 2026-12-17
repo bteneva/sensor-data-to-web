@@ -41,6 +41,11 @@
         .all-alerts-btn:hover { background: #c0392b; }
         .realtime-btn { display: inline-block; padding: 10px 20px; border-radius: 6px; background: #3498db; color: #fff; text-decoration: none; font-weight: bold; }
         .realtime-btn:hover { background: #2980b9; }
+        .wind-card-body { display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 20px 40px; }
+        .wind-card-info { text-align: center; color: #2c3e50; }
+        .wind-card-info .big { font-size: 28px; font-weight: bold; color: #2980b9; }
+        .wind-card-info .sub { font-size: 15px; margin-top: 4px; }
+        #wind-svg { width: 100%; max-width: 420px; height: auto; }
         .no-alerts { padding: 15px; text-align: center; color: #27ae60; font-weight: bold; background: #f0fdf4; border-radius: 6px; }
         .update-ts { font-size: 12px; color: #888; text-align: center; margin-top: 10px; }
 
@@ -184,6 +189,45 @@
         <h2>⚠️ Граждански Мониторинг на Въздуха - с. Големо село, с. Мало село, гр. Дупница, с. Баланово и с. Шатрово</h2>
         <p style="text-align:center; color:#666;">Паралелно проследяване на независими измервателни станции около ТЕЦ-а (H82, N321, N330, N329, SDS011-43449, SDS011-97673)</p>
         <div id="last-updated-container" class="update-ts"></div>
+    </div>
+
+    <!-- ВЯТЪР: ТЕЦ БОБОВ ДОЛ И ПОСОКА НА ВЯТЪРА -->
+    <div class="card">
+        <h3 class="recent-title">💨 Вятър при ТЕЦ Бобов дол</h3>
+        <div class="wind-card-body">
+            <svg id="wind-svg" viewBox="0 -70 420 330" role="img" aria-label="ТЕЦ Бобов дол и посока на вятъра">
+                <rect x="0" y="-70" width="420" height="330" rx="10" fill="#eaf4fb"/>
+                <!-- земя -->
+                <rect x="0" y="222" width="420" height="38" fill="#a9cf9a"/>
+                <!-- север -->
+                <g transform="translate(386,-30)">
+                    <path d="M0 -18 L7 6 L0 1 L-7 6 Z" fill="#7f8c8d"/>
+                    <text x="0" y="22" text-anchor="middle" font-size="13" font-weight="bold" fill="#7f8c8d">С</text>
+                </g>
+                <!-- сграда на ТЕЦ -->
+                <rect x="110" y="168" width="150" height="54" fill="#95a5a6" stroke="#7f8c8d" stroke-width="2"/>
+                <rect x="124" y="180" width="18" height="16" fill="#d6eaf8"/>
+                <rect x="152" y="180" width="18" height="16" fill="#d6eaf8"/>
+                <rect x="180" y="180" width="18" height="16" fill="#d6eaf8"/>
+                <rect x="226" y="196" width="22" height="26" fill="#7f8c8d"/>
+                <!-- вторична сграда -->
+                <rect x="66" y="188" width="44" height="34" fill="#b2bec3" stroke="#7f8c8d" stroke-width="2"/>
+                <!-- комин -->
+                <polygon points="208,168 218,92 238,92 248,168" fill="#c0392b" stroke="#922b21" stroke-width="2"/>
+                <rect x="216" y="116" width="24" height="7" fill="#fff"/>
+                <rect x="213" y="136" width="30" height="7" fill="#fff"/>
+                <rect x="215" y="88" width="26" height="6" rx="2" fill="#7b241c"/>
+                <!-- вятър: стрелка от върха на комина -->
+                <g id="wind-arrow-group" transform="translate(228,88)" style="display:none">
+                    <g id="wind-arrow-rot">
+                        <line x1="0" y1="0" x2="120" y2="0" stroke="#2980b9" stroke-width="6" stroke-linecap="round"/>
+                        <polygon points="132,0 108,-14 108,14" fill="#2980b9"/>
+                    </g>
+                </g>
+                <circle cx="228" cy="88" r="5" fill="#2c3e50"/>
+            </svg>
+            <div class="wind-card-info" id="wind-card-info">Зареждане…</div>
+        </div>
     </div>
 
     <!-- ТЕКУЩИ ИЗМЕРВАНИЯ ПО НАСЕЛЕНИ МЕСТА -->
@@ -382,10 +426,47 @@ function parseWindDirection(degree, currentDir) {
 <!--
 
 
+    // ===== Вятър: стрелка от комина на ТЕЦ Бобов дол =====
+    function updateWindCard(data) {
+        const rows = [].concat(data.recent || [], data.alerts || []);
+        // Най-новото замерване с данни за вятър
+        let best = null;
+        rows.forEach(r => {
+            const hasWind = (r.wind_degree !== null && r.wind_degree !== undefined) ||
+                            (r.wind_speed !== null && r.wind_speed !== undefined);
+            if (hasWind && (!best || (r.timestamp || '') > (best.timestamp || ''))) best = r;
+        });
+        const info = document.getElementById('wind-card-info');
+        const group = document.getElementById('wind-arrow-group');
+        if (!best) {
+            group.style.display = 'none';
+            info.innerHTML = 'Няма данни за вятъра';
+            return;
+        }
+        const rotation = windArrowRotation(best.wind_degree, best.wind_dir);
+        if (rotation === null) {
+            group.style.display = 'none';
+        } else {
+            // Стрелката (по подразбиране сочи изток) се завърта натам, накъдето вятърът носи дима
+            document.getElementById('wind-arrow-rot').setAttribute('transform', `rotate(${rotation})`);
+            group.style.display = '';
+        }
+        const dirText = parseWindDirection(best.wind_degree, best.wind_dir);
+        const hasSpeed = best.wind_speed !== null && best.wind_speed !== undefined;
+        const speed = hasSpeed ? `${Number(best.wind_speed).toFixed(1)} km/h` : 'няма данни';
+        const words = hasSpeed ? formatWindBeaufortBg(best.wind_speed) : '';
+        info.innerHTML = `<div class="big">${speed}</div>` +
+            (words ? `<div class="sub">${words}</div>` : '') +
+            `<div class="sub">Вятър от: ${dirText}</div>` +
+            `<div class="sub" style="color:#888;font-size:12px;">${formatBulgarianDateTime(best.timestamp)}</div>`;
+    }
+
 function refreshDashboard() {
     fetch('live.json?t=' + new Date().getTime())
         .then(res => res.json())
         .then(data => {
+
+            updateWindCard(data);
 
             // 0. ОБНОВЯВАНЕ НА ЧАСА НА СИНХРОНИЗАЦИЯ
             const updatedContainer = document.getElementById('last-updated-container');
