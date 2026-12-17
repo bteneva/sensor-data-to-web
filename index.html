@@ -30,7 +30,10 @@
         .places-side { flex: 3 1 640px; min-width: 0; display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 15px; }
         .place-box { border: 1px solid #e1e8ed; border-radius: 10px; padding: 12px 15px; background: #fcfdfe; }
         .place-box h4 { margin: 0 0 8px; color: #2c3e50; }
-        .place-box table { margin-bottom: 8px; }
+        .place-box table { margin-bottom: 8px; background: #fff; }
+        .place-box.alert-pink { background: #fadbd8; border-color: #f1948a; }
+        .place-box.alert-red { background: #e74c3c; border-color: #c0392b; }
+        .place-box.alert-red h4 { color: #fff; }
         .hourly-box { background: #eaf2f8; border: 1px solid #d4e6f1; border-radius: 10px; padding: 12px 15px; margin-bottom: 15px; font-weight: bold; color: #2c3e50; }
         .hourly-box span.val { color: #2980b9; }
         .station-lbl { font-weight: bold; color: #2c3e50; background: #eaf2f8; padding: 5px 10px; border-radius: 6px; font-size: 13px; border: 1px solid #d4e6f1; }
@@ -551,7 +554,13 @@ function refreshDashboard() {
                         return `<a class="station-lbl station-link" href="station.html?name=${encodeURIComponent(st.station)}">📍 ${st.station}</a>
                             <table><thead><tr><th>Час</th><th>PM2.5</th><th>PM10</th></tr></thead><tbody>${rowsHtml}</tbody></table>`;
                     }).join('');
-                    return `<div class="place-box"><h4>${pl.name}</h4>${stationsHtml}</div>`;
+                    // Фон на населеното място: >=2 замервания над нормата -> розово,
+                    // >=2 замервания PM2.5 > 50 или PM10 > 100 -> червено
+                    const allRows = pl.stations.flatMap(st => st.rows);
+                    const severe = allRows.filter(r => r.pm25 > 50 || r.pm10 > 100).length;
+                    const above = allRows.filter(r => r.pm25 > 25 || r.pm10 > 50).length;
+                    const alertClass = severe >= 2 ? ' alert-red' : (above >= 2 ? ' alert-pink' : '');
+                    return `<div class="place-box${alertClass}"><h4>${pl.name}</h4>${stationsHtml}</div>`;
                 });
                 // Големо село отляво, останалите населени места отдясно
                 document.getElementById('places-container').innerHTML =
