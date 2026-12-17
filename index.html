@@ -529,7 +529,11 @@ function refreshDashboard() {
                     ? `Актуални: ${chip('SO₂', lt.so2, 350)} | ${chip('NO₂', lt.no2, 200)}`
                     : `Актуални: няма данни`;
                 const ex = d.exceedances || {};
-                const exceedHtml = `<div class="hourly-box" style="color:#c0392b;">Средночасово превишение на нормата за серен диоксид/ азотен диоксид: <span class="val" style="color:#c0392b;">${ex.so2 || 0} / ${ex.no2 || 0}</span></div>`;
+                const exLine = (text, n) => n > 0
+                    ? `<div class="hourly-box" style="color:#c0392b;">${text}: <span class="val" style="color:#c0392b;">${n}</span></div>` : '';
+                const exceedHtml =
+                    exLine('Средночасови превишения на нормата за азотен диоксид', ex.no2 || 0) +
+                    exLine('Средночасови превишения на нормата за серен диоксид', ex.so2 || 0);
                 hc.innerHTML = exceedHtml + `<div class="hourly-box" style="display:flex;flex-wrap:wrap;gap:10px 40px;"><div>${hourlyHtml}</div><div>${latestHtml}</div></div>`;
 
                 const placeBoxes = d.places.map(pl => {
