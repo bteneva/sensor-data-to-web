@@ -101,6 +101,7 @@ public class SensorDataToWeb {
 
             server.createContext("/api/station", new StationHistoryHandler());
             server.createContext("/api/current", new CurrentHandler());
+            server.createContext("/api/recent", new RecentHandler());
 
             // ВРЕМЕННО: списък на файловете в /app/data с размери (за диагностика на заетото място)
             server.createContext("/list-data", exchange -> {
@@ -989,6 +990,64 @@ public class SensorDataToWeb {
     // =============================================================
 
 
+    // Заявка за последните замервания (Бобов дол - средни стойности за 5 минути)
+    private static String buildRecentQuery(int limit) {
+        final String BOBOV_DOL = "ТЕЦ Бобов дол - Големо село";
+        return
+                "WITH bobovdol_avg AS ( " +
+                        " SELECT " +
+                        "   strftime('%Y-%m-%d %H:', timestamp) || " +
+                        "   printf('%02d', " +
+                        "       (CAST(strftime('%M', timestamp) AS INTEGER) / 5) * 5" +
+                        "   ) || ':00' AS timestamp, " +
+                        "   station_name, " +
+                        "   AVG(pm25) AS pm25, " +
+                        "   AVG(pm10) AS pm10, " +
+                        "   AVG(temp) AS temp, " +
+                        "   AVG(humidity) AS humidity, " +
+                        "   AVG(pressure) AS pressure, " +
+                        "   AVG(wind_speed) AS wind_speed, " +
+                        "   AVG(wind_degree) AS wind_degree, " +
+                        "   COUNT(*) AS samples " +
+                        " FROM pollution " +
+                        " WHERE station_name = '" + BOBOV_DOL + "' " +
+                        " GROUP BY " +
+                        "   strftime('%Y-%m-%d %H:', timestamp), " +
+                        "   (CAST(strftime('%M', timestamp) AS INTEGER) / 5) " +
+                        " HAVING COUNT(*) = 5 " +
+                        ") " +
+
+                        "SELECT timestamp, pm25, pm10, temp, humidity, pressure, " +
+                        "       station_name, wind_dir, wind_speed, wind_degree " +
+                        "FROM pollution " +
+                        "WHERE station_name <> '" + BOBOV_DOL + "' " +
+
+                        "UNION ALL " +
+
+                        "SELECT timestamp, pm25, pm10, temp, humidity, pressure, " +
+                        "       station_name, NULL AS wind_dir, wind_speed, wind_degree " +
+                        "FROM bobovdol_avg " +
+
+                        "ORDER BY timestamp DESC " +
+                        "LIMIT " + limit;
+    }
+
+    // Мапва ред от заявката за последни замервания към JSON обект
+    private static Map<String, Object> recentRow(ResultSet rs) throws Exception {
+        Map<String, Object> row = new HashMap<>();
+        row.put("timestamp", rs.getString("timestamp"));
+        row.put("pm25", nullableDouble(rs, "pm25"));
+        row.put("pm10", nullableDouble(rs, "pm10"));
+        row.put("temp", nullableDouble(rs, "temp"));
+        row.put("humidity", nullableDouble(rs, "humidity"));
+        row.put("pressure", nullableDouble(rs, "pressure"));
+        row.put("station", rs.getString("station_name"));
+        row.put("wind_dir", rs.getString("wind_dir"));
+        row.put("wind_speed", nullableDouble(rs, "wind_speed"));
+        row.put("wind_degree", nullableDouble(rs, "wind_degree"));
+        return row;
+    }
+
     public static void exportDataToJson() {
 
         List<Map<String, Object>> alerts = new ArrayList<>();
@@ -1045,43 +1104,7 @@ public class SensorDataToWeb {
          * Другите станции се показват както досега.
          * Бобов дол се показва със средни стойности за 5 минути.
          */
-        String queryRecent =
-                "WITH bobovdol_avg AS ( " +
-                        " SELECT " +
-                        "   strftime('%Y-%m-%d %H:', timestamp) || " +
-                        "   printf('%02d', " +
-                        "       (CAST(strftime('%M', timestamp) AS INTEGER) / 5) * 5" +
-                        "   ) || ':00' AS timestamp, " +
-                        "   station_name, " +
-                        "   AVG(pm25) AS pm25, " +
-                        "   AVG(pm10) AS pm10, " +
-                        "   AVG(temp) AS temp, " +
-                        "   AVG(humidity) AS humidity, " +
-                        "   AVG(pressure) AS pressure, " +
-                        "   AVG(wind_speed) AS wind_speed, " +
-                        "   AVG(wind_degree) AS wind_degree, " +
-                        "   COUNT(*) AS samples " +
-                        " FROM pollution " +
-                        " WHERE station_name = '" + BOBOV_DOL + "' " +
-                        " GROUP BY " +
-                        "   strftime('%Y-%m-%d %H:', timestamp), " +
-                        "   (CAST(strftime('%M', timestamp) AS INTEGER) / 5) " +
-                        " HAVING COUNT(*) = 5 " +
-                        ") " +
-
-                        "SELECT timestamp, pm25, pm10, temp, humidity, pressure, " +
-                        "       station_name, wind_dir, wind_speed, wind_degree " +
-                        "FROM pollution " +
-                        "WHERE station_name <> '" + BOBOV_DOL + "' " +
-
-                        "UNION ALL " +
-
-                        "SELECT timestamp, pm25, pm10, temp, humidity, pressure, " +
-                        "       station_name, NULL AS wind_dir, wind_speed, wind_degree " +
-                        "FROM bobovdol_avg " +
-
-                        "ORDER BY timestamp DESC " +
-                        "LIMIT 15";
+        String queryRecent = buildRecentQuery(15);
 
         try (Connection conn = DriverManager.getConnection(DB_URL);
              Statement stmt = conn.createStatement()) {
@@ -1363,6 +1386,49 @@ public class SensorDataToWeb {
                 resp.put("places", places);
                 resp.put("hourly", hourly);
                 resp.put("latest", latest);
+                body = new Gson().toJson(resp).getBytes(java.nio.charset.StandardCharsets.UTF_8);
+            } catch (Exception e) {
+                status = 500;
+                body = "{\"error\":\"db error\"}".getBytes(java.nio.charset.StandardCharsets.UTF_8);
+            }
+            exchange.sendResponseHeaders(status, body.length);
+            try (OutputStream os = exchange.getResponseBody()) { os.write(body); }
+        }
+    }
+
+    // =============================================================
+    // HTTP HANDLER ЗА ПОСЛЕДНИ ЗАМЕРВАНИЯ: /api/recent?limit=200
+    // =============================================================
+    static class RecentHandler implements HttpHandler {
+        @Override
+        public void handle(HttpExchange exchange) throws IOException {
+            exchange.getResponseHeaders().set("Content-Type", "application/json; charset=UTF-8");
+            if (!"GET".equalsIgnoreCase(exchange.getRequestMethod())) {
+                exchange.sendResponseHeaders(405, -1);
+                return;
+            }
+            int limit = 200;
+            String raw = exchange.getRequestURI().getRawQuery();
+            if (raw != null) {
+                for (String part : raw.split("&")) {
+                    if (part.startsWith("limit=")) {
+                        try { limit = Math.max(1, Math.min(500, Integer.parseInt(part.substring(6)))); }
+                        catch (NumberFormatException ignored) { }
+                    }
+                }
+            }
+            byte[] body;
+            int status = 200;
+            try (Connection conn = DriverManager.getConnection(DB_URL);
+                 Statement stmt = conn.createStatement();
+                 ResultSet rs = stmt.executeQuery(buildRecentQuery(limit))) {
+                List<Map<String, Object>> rows = new ArrayList<>();
+                while (rs.next()) {
+                    rows.add(recentRow(rs));
+                }
+                Map<String, Object> resp = new HashMap<>();
+                resp.put("last_updated", LocalDateTime.now(BG_ZONE).toString().replace("T", " "));
+                resp.put("recent", rows);
                 body = new Gson().toJson(resp).getBytes(java.nio.charset.StandardCharsets.UTF_8);
             } catch (Exception e) {
                 status = 500;
