@@ -13,6 +13,7 @@ import java.net.http.HttpResponse;
 import java.sql.*;
 import java.time.Instant;
 import java.time.LocalDateTime;
+import java.time.format.DateTimeFormatter;
 import java.time.ZoneId;
 import java.util.ArrayList;
 import java.util.HashMap;
@@ -47,6 +48,10 @@ public class SensorDataToWeb {
     private static final String DATA_URL =
             "https://meter.ac/gs/health/H82/data3.raw";
     private static final String JSON_PATH = "live.json";
+    // Отделна база само за брояча на превишенията (основната база не се променя)
+    private static final String EXCEEDANCE_DB_URL = System.getenv("RAILWAY_ENVIRONMENT") != null
+            ? "jdbc:sqlite:/app/data/exceedances.db"
+            : "jdbc:sqlite:exceedances.db";
     private static final ZoneId BG_ZONE = ZoneId.of("Europe/Sofia");
 
     public static void main(String[] args) {
@@ -248,6 +253,92 @@ public class SensorDataToWeb {
                 1,
                 TimeUnit.MINUTES
         );
+
+        // Средночасови превишения на нормата за SO2 / NO2
+        scheduler.scheduleAtFixedRate(
+                SensorDataToWeb::checkHourlyExceedances,
+                1,
+                1,
+                TimeUnit.MINUTES
+        );
+    }
+
+    // =============================================================
+    // СРЕДНОЧАСОВИ ПРЕВИШЕНИЯ (SO2 > 350, NO2 > 200)
+    // Брояч, записан в таблица hourly_exceedance (оцелява рестарт).
+    // След отчетено превишение не се отчита ново през следващия час.
+    // =============================================================
+    private static final String BOBOV_DOL_STATION = "ТЕЦ Бобов дол - Големо село";
+    private static final double SO2_HOURLY_NORM = 350.0;
+    private static final double NO2_HOURLY_NORM = 200.0;
+    private static final int MIN_HOURLY_SAMPLES = 30;
+
+    private static void checkHourlyExceedances() {
+        try (Connection src = DriverManager.getConnection(DB_URL); // само четене от pollution
+             Connection conn = DriverManager.getConnection(EXCEEDANCE_DB_URL)) {
+            try (Statement st = conn.createStatement()) {
+                st.execute("CREATE TABLE IF NOT EXISTS hourly_exceedance (" +
+                        "id INTEGER PRIMARY KEY AUTOINCREMENT, " +
+                        "pollutant TEXT NOT NULL, " +
+                        "recorded_at TEXT NOT NULL, " +
+                        "avg_value REAL)");
+            }
+
+            LocalDateTime now = LocalDateTime.now(BG_ZONE);
+            DateTimeFormatter fmt = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss");
+            String cutoff = now.minusHours(1).format(fmt);
+
+            Double so2Avg = null, no2Avg = null;
+            int n = 0;
+            try (java.sql.PreparedStatement ps = src.prepareStatement(
+                    "SELECT AVG(so2) AS so2, AVG(no2) AS no2, COUNT(*) AS n FROM pollution " +
+                            "WHERE station_name = ? AND timestamp >= ?")) {
+                ps.setString(1, BOBOV_DOL_STATION);
+                ps.setString(2, cutoff);
+                try (ResultSet rs = ps.executeQuery()) {
+                    if (rs.next()) {
+                        n = rs.getInt("n");
+                        so2Avg = nullableDouble(rs, "so2");
+                        no2Avg = nullableDouble(rs, "no2");
+                    }
+                }
+            }
+            if (n < MIN_HOURLY_SAMPLES) {
+                return;
+            }
+
+            recordExceedanceIfNew(conn, "so2", so2Avg, SO2_HOURLY_NORM, now, fmt);
+            recordExceedanceIfNew(conn, "no2", no2Avg, NO2_HOURLY_NORM, now, fmt);
+        } catch (Exception e) {
+            System.err.println(getSofiaTime() + " ❌ Грешка при проверка на часови превишения: " + e.getMessage());
+        }
+    }
+
+    private static void recordExceedanceIfNew(Connection conn, String pollutant, Double avg,
+                                              double norm, LocalDateTime now,
+                                              DateTimeFormatter fmt) throws Exception {
+        if (avg == null || avg <= norm) {
+            return;
+        }
+        String last = null;
+        try (java.sql.PreparedStatement ps = conn.prepareStatement(
+                "SELECT MAX(recorded_at) FROM hourly_exceedance WHERE pollutant = ?")) {
+            ps.setString(1, pollutant);
+            try (ResultSet rs = ps.executeQuery()) {
+                if (rs.next()) last = rs.getString(1);
+            }
+        }
+        if (last != null && LocalDateTime.parse(last, fmt).isAfter(now.minusHours(1))) {
+            return; // вече отчетено през последния час
+        }
+        try (java.sql.PreparedStatement ps = conn.prepareStatement(
+                "INSERT INTO hourly_exceedance(pollutant, recorded_at, avg_value) VALUES(?,?,?)")) {
+            ps.setString(1, pollutant);
+            ps.setString(2, now.format(fmt));
+            ps.setDouble(3, avg);
+            ps.executeUpdate();
+        }
+        System.out.println(getSofiaTime() + " 🚨 Средночасово превишение на " + pollutant + ": " + avg);
     }
 
     // =============================================================
@@ -1252,7 +1343,23 @@ public class SensorDataToWeb {
                     }
                 }
 
+                // Брояч на средночасовите превишения
+                Map<String, Object> exceed = new HashMap<>();
+                exceed.put("so2", 0);
+                exceed.put("no2", 0);
+                try (Connection ec = DriverManager.getConnection(EXCEEDANCE_DB_URL);
+                     Statement es = ec.createStatement();
+                     ResultSet rs = es.executeQuery(
+                             "SELECT pollutant, COUNT(*) FROM hourly_exceedance GROUP BY pollutant")) {
+                    while (rs.next()) {
+                        exceed.put(rs.getString(1), rs.getInt(2));
+                    }
+                } catch (SQLException ignored) {
+                    // таблицата още не съществува
+                }
+
                 Map<String, Object> resp = new HashMap<>();
+                resp.put("exceedances", exceed);
                 resp.put("places", places);
                 resp.put("hourly", hourly);
                 resp.put("latest", latest);
