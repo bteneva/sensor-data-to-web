@@ -48,6 +48,10 @@ public class SensorDataToWeb {
     private static final String DATA_URL =
             "https://meter.ac/gs/health/H82/data3.raw";
     private static final String JSON_PATH = "live.json";
+    // Отделна база само за брояча на превишенията (основната база не се променя)
+    private static final String EXCEEDANCE_DB_URL = System.getenv("RAILWAY_ENVIRONMENT") != null
+            ? "jdbc:sqlite:/app/data/exceedances.db"
+            : "jdbc:sqlite:exceedances.db";
     private static final ZoneId BG_ZONE = ZoneId.of("Europe/Sofia");
 
     public static void main(String[] args) {
@@ -270,7 +274,8 @@ public class SensorDataToWeb {
     private static final int MIN_HOURLY_SAMPLES = 30;
 
     private static void checkHourlyExceedances() {
-        try (Connection conn = DriverManager.getConnection(DB_URL)) {
+        try (Connection src = DriverManager.getConnection(DB_URL); // само четене от pollution
+             Connection conn = DriverManager.getConnection(EXCEEDANCE_DB_URL)) {
             try (Statement st = conn.createStatement()) {
                 st.execute("CREATE TABLE IF NOT EXISTS hourly_exceedance (" +
                         "id INTEGER PRIMARY KEY AUTOINCREMENT, " +
@@ -285,7 +290,7 @@ public class SensorDataToWeb {
 
             Double so2Avg = null, no2Avg = null;
             int n = 0;
-            try (java.sql.PreparedStatement ps = conn.prepareStatement(
+            try (java.sql.PreparedStatement ps = src.prepareStatement(
                     "SELECT AVG(so2) AS so2, AVG(no2) AS no2, COUNT(*) AS n FROM pollution " +
                             "WHERE station_name = ? AND timestamp >= ?")) {
                 ps.setString(1, BOBOV_DOL_STATION);
@@ -1342,7 +1347,8 @@ public class SensorDataToWeb {
                 Map<String, Object> exceed = new HashMap<>();
                 exceed.put("so2", 0);
                 exceed.put("no2", 0);
-                try (Statement es = conn.createStatement();
+                try (Connection ec = DriverManager.getConnection(EXCEEDANCE_DB_URL);
+                     Statement es = ec.createStatement();
                      ResultSet rs = es.executeQuery(
                              "SELECT pollutant, COUNT(*) FROM hourly_exceedance GROUP BY pollutant")) {
                     while (rs.next()) {
