@@ -560,11 +560,20 @@ function refreshDashboard() {
                         return `<a class="station-lbl station-link" href="station.html?name=${encodeURIComponent(st.station)}">📍 ${st.station}</a>
                             <table><thead><tr><th>Час</th><th>PM2.5</th><th>PM10</th></tr></thead><tbody>${rowsHtml}</tbody></table>`;
                     }).join('');
-                    // Фон на населеното място: >=2 замервания над нормата -> розово,
-                    // >=2 замервания PM2.5 > 50 или PM10 > 100 -> червено
-                    const allRows = pl.stations.flatMap(st => st.rows);
-                    const severe = allRows.filter(r => r.pm25 > 50 || r.pm10 > 100).length;
-                    const above = allRows.filter(r => r.pm25 > 25 || r.pm10 > 50).length;
+                    // Цветът на населеното място се определя само от актуални измервания.
+                    // Измервания по-стари от 2 часа (например от станция без връзка)
+                    // не могат да задействат червен или розов сигнал.
+                    const nowMs = Date.now();
+                    const twoHoursMs = 2 * 60 * 60 * 1000;
+                    const recentRows = pl.stations.flatMap(st => st.rows).filter(r => {
+                        if (!r.timestamp) return false;
+                        // API timestamps are expected as YYYY-MM-DD HH:mm:ss (local time).
+                        const timestampMs = new Date(String(r.timestamp).replace(' ', 'T')).getTime();
+                        return Number.isFinite(timestampMs) && timestampMs <= nowMs &&
+                            (nowMs - timestampMs) <= twoHoursMs;
+                    });
+                    const severe = recentRows.filter(r => Number(r.pm25) > 50 || Number(r.pm10) > 100).length;
+                    const above = recentRows.filter(r => Number(r.pm25) > 25 || Number(r.pm10) > 50).length;
                     const alertClass = severe >= 2 ? ' alert-red' : (above >= 2 ? ' alert-pink' : '');
                     return `<div class="place-box${alertClass}"><h4>${pl.name}</h4>${stationsHtml}</div>`;
                 });
