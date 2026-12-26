@@ -1,0 +1,363 @@
+<!DOCTYPE html>
+<html lang="bg">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Всички превишения за последните 48 часа</title>
+    <style>
+        body { font-family: 'Segoe UI', Arial, sans-serif; background: #f4f6f9; margin: 30px; color: #333; }
+        .container { max-width: 1100px; margin: auto; }
+        .card { background: white; padding: 25px; border-radius: 12px; box-shadow: 0 4px 12px rgba(0,0,0,0.06); margin-bottom: 25px; }
+        h2 { margin-top: 0; color: #2c3e50; text-align: center; }
+        h3 { margin-bottom: 15px; padding-bottom: 5px; border-bottom: 2px solid #ddd; }
+        .alert-title { color: #e74c3c; border-color: #e74c3c; }
+        .recent-title { color: #3498db; border-color: #3498db; }
+        table { width: 100%; border-collapse: collapse; margin-bottom: 10px; }
+        th, td { padding: 12px; text-align: left; border-bottom: 1px solid #eee; }
+        th { background: #f8f9fa; font-weight: 600; color: #555; }
+
+        /* Цветови индекси за редовете според замърсяването */
+        .row-good { background-color: #f0fdf4 !important; }      /* Зелено */
+        .row-moderate { background-color: #fffbeb !important; }  /* Жълто */
+        .row-poor { background-color: #fef2f2 !important; }      /* Червено */
+        .row-critical { background-color: #fde8e8 !important; border-left: 5px solid #e74c3c; } /* Тъмно червено */
+
+        .badge { background: #e74c3c; color: white; padding: 3px 8px; border-radius: 4px; font-size: 13px; font-weight: bold; }
+        a.station-link { text-decoration: none; cursor: pointer; display: inline-block; }
+        a.station-link:hover { background: #d6eaf8; border-color: #85c1e9; }
+        .places-grid { display: flex; flex-wrap: wrap; gap: 15px; align-items: flex-start; }
+        .places-main { flex: 1 1 320px; min-width: 0; }
+        .places-side { flex: 3 1 640px; min-width: 0; display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 15px; }
+        .place-box { border: 1px solid #e1e8ed; border-radius: 10px; padding: 12px 15px; background: #fcfdfe; }
+        .place-box h4 { margin: 0 0 8px; color: #2c3e50; }
+        .place-box table { margin-bottom: 8px; background: #fff; }
+        .place-box.alert-pink { background: #fadbd8; border-color: #f1948a; }
+        .place-box.alert-red { background: #e74c3c; border-color: #c0392b; }
+        .place-box.alert-red h4 { color: #fff; }
+        .hourly-box { background: #eaf2f8; border: 1px solid #d4e6f1; border-radius: 10px; padding: 12px 15px; margin-bottom: 15px; font-weight: bold; color: #2c3e50; }
+        .hourly-box span.val { color: #2980b9; }
+        .station-lbl { font-weight: bold; color: #2c3e50; background: #eaf2f8; padding: 5px 10px; border-radius: 6px; font-size: 13px; border: 1px solid #d4e6f1; }
+        .no-alerts { padding: 15px; text-align: center; color: #27ae60; font-weight: bold; background: #f0fdf4; border-radius: 6px; }
+        .update-ts { font-size: 12px; color: #888; text-align: center; margin-top: 10px; }
+
+        /* Стилизиране на стрелката за вятър */
+        .wind-container { display: inline-flex; align-items: center; flex-wrap: wrap; gap: 8px; font-weight: bold; color: #2e4053; }
+        .wind-arrow {
+            display: inline-block;
+            width: 22px;
+            height: 22px;
+            flex-shrink: 0;
+            transform-origin: 50% 50%;
+            transition: transform 0.3s ease;
+        }
+        .wind-speed { font-weight: 600; color: #1a5276; }
+        .wind-arrow-cell { text-align: center; }
+        .wind-arrow-cell .wind-arrow { width: 26px; height: 26px; }
+
+        /* Адаптивен изглед за телефони */
+        * { box-sizing: border-box; }
+        img, svg { max-width: 100%; }
+        .container { width: 100%; min-width: 0; }
+        #alerts-container, #recent-container { min-width: 0; }
+
+        @media (max-width: 700px) {
+            body {
+                margin: 8px;
+                font-size: 14px;
+                line-height: 1.4;
+            }
+
+            .container { width: 100%; max-width: 100%; }
+
+            .card {
+                padding: 14px 12px;
+                margin-bottom: 12px;
+                border-radius: 10px;
+                overflow: hidden;
+            }
+
+            h2 {
+                font-size: 1.25rem;
+                line-height: 1.35;
+                text-align: left;
+            }
+
+            h3 {
+                font-size: 1.05rem;
+                line-height: 1.35;
+                margin-bottom: 12px;
+            }
+
+            .card p { font-size: 0.9rem; line-height: 1.5; }
+            .update-ts { font-size: 0.78rem; overflow-wrap: anywhere; }
+
+            /* Таблиците стават четими карти на тесен екран. */
+            #alerts-container table,
+            #recent-container table {
+                display: block;
+                width: 100%;
+                border-collapse: separate;
+                border-spacing: 0;
+            }
+
+            #alerts-container thead,
+            #recent-container thead { display: none; }
+
+            #alerts-container tbody,
+            #recent-container tbody { display: block; width: 100%; }
+
+            #alerts-container tr,
+            #recent-container tr {
+                display: block;
+                width: 100%;
+                margin: 0 0 12px;
+                padding: 8px 10px;
+                border: 1px solid #e3e8ee;
+                border-radius: 9px;
+                overflow: hidden;
+                box-shadow: 0 1px 3px rgba(0,0,0,0.04);
+            }
+
+            #alerts-container td,
+            #recent-container td {
+                display: flex;
+                align-items: flex-start;
+                justify-content: space-between;
+                gap: 12px;
+                width: 100%;
+                padding: 8px 0;
+                border-bottom: 1px solid rgba(0,0,0,0.06);
+                text-align: right;
+                overflow-wrap: anywhere;
+                word-break: normal;
+            }
+
+            #alerts-container td:last-child,
+            #recent-container td:last-child { border-bottom: 0; }
+
+            #alerts-container td::before,
+            #recent-container td::before {
+                content: attr(data-label);
+                flex: 0 0 38%;
+                max-width: 38%;
+                text-align: left;
+                color: #64748b;
+                font-size: 0.78rem;
+                font-weight: 700;
+            }
+
+            .station-lbl {
+                display: inline-block;
+                max-width: 100%;
+                white-space: normal;
+                overflow-wrap: anywhere;
+                text-align: right;
+                font-size: 0.82rem;
+                padding: 4px 6px;
+            }
+
+            .badge { white-space: normal; font-size: 0.8rem; padding: 3px 6px; }
+            .wind-container { justify-content: flex-end; gap: 5px; }
+            .wind-arrow-cell { justify-content: flex-end !important; }
+            .wind-arrow-cell::before { content: "Посока на вятъра" !important; }
+            .no-alerts { padding: 12px; font-size: 0.9rem; }
+        }
+
+        @media (max-width: 380px) {
+            body { margin: 5px; }
+            .card { padding: 12px 9px; }
+            #alerts-container td::before,
+            #recent-container td::before { flex-basis: 34%; max-width: 34%; }
+            #alerts-container td,
+            #recent-container td { gap: 7px; font-size: 0.85rem; }
+        }
+    </style>
+</head>
+<body>
+<div class="container">
+    <a href="/" style="display:inline-block;margin-bottom:15px;color:#2980b9;text-decoration:none;font-weight:bold;">← Към началната страница</a>
+    <div class="card">
+        <h3 class="alert-title">🚨 Всички превишения за последните 48 часа (Всички Станции): <span id="alerts-count">…</span></h3>
+        <div id="last-updated-container" class="update-ts"></div>
+        <div id="alerts-container">Зареждане…</div>
+    </div>
+</div>
+<script>
+    // 🌟 ПОМОЩНА ФУНКЦИЯ ЗА ВРЕМЕННО ПРЕИМЕНУВАНЕ НА СТАНЦИИ
+    function getDisplayStationName(rawName) {
+        if (!rawName) return "Неизвестна станция";
+
+        // РЕДАКТИРАЙ ТУК: Ако името съвпада, го подменяме за уеб интерфейса
+        if (rawName === "ТЕЦ Бобов дол - Големо село") {
+            return "Големо село - ТЕЦ";
+        }
+
+        return rawName; // Връща оригиналното име за всички останали станции
+    }
+
+    function formatBulgarianDateTime(rawTimestamp) {
+        if (!rawTimestamp) return "";
+        let parts = rawTimestamp.split(' ');
+        let datePart = parts[0];
+        let timePart = parts[1] ? parts[1].substring(0, 5) : "";
+
+        if (datePart) {
+            let datePieces = datePart.split('-');
+            if (datePieces.length === 3) {
+                return `${datePieces[2]}.${datePieces[1]}.${datePieces[0]} г. &nbsp;|&nbsp; ⏱️ ${timePart} ч.`;
+            }
+        }
+        return rawTimestamp;
+    }
+
+    // Определяне на цвят спрямо нивата на прахови частици
+    // Закръгляне до 2 знака след десетичната запетая (null/undefined -> "няма данни")
+    function round2(v) {
+        if (v === null || v === undefined || isNaN(v)) return "няма данни";
+        return Math.round((Number(v) + Number.EPSILON) * 100) / 100;
+    }
+
+    function getRowColorClass(pm25, pm10) {
+        if (pm25 > 50 || pm10 > 100) return 'row-critical';
+        if (pm25 > 25 || pm10 > 50) return 'row-poor';
+        if (pm25 > 15 || pm10 > 30) return 'row-moderate';
+        return 'row-good';
+    }
+
+    function formatWindBeaufortBg(windSpeed) {
+        if (windSpeed === null || windSpeed === undefined || windSpeed === "") return "";
+        let n = Number(windSpeed);
+        if (Number.isNaN(n) || n < 0) return "";
+        if (n < 2) return "Безветрие";
+        if (n < 6) return "Лек полъх";
+        if (n < 12) return "Лек бриз";
+        if (n < 20) return "Слаб бриз";
+        if (n < 29) return "Умерен бриз";
+        if (n < 39) return "Свеж бриз";
+        if (n < 50) return "Силен бриз";
+        if (n < 62) return "Силен вятър";
+        if (n < 75) return "Бурен вятър";
+        if (n < 89) return "Буря";
+        if (n < 103) return "Силна буря";
+        if (n < 118) return "Жестока буря";
+        return "Ураган";
+    }
+
+    function formatWindSpeed(windSpeed) {
+        if (windSpeed === null || windSpeed === undefined || windSpeed === "") return "";
+        let n = Number(windSpeed);
+        if (Number.isNaN(n)) return "";
+        return `${n.toFixed(1)} km/h`;
+    }
+
+    function degreeFromWindLabel(windStr) {
+        if (!windStr) return null;
+        let u = windStr.toUpperCase();
+        if (u.includes("(С-СИ)")) return 22.5;
+        if (u.includes("(И-СИ)")) return 67.5;
+        if (u.includes("(И-ЮИ)")) return 112.5;
+        if (u.includes("(Ю-ЮИ)")) return 157.5;
+        if (u.includes("(Ю-ЮЗ)")) return 202.5;
+        if (u.includes("(З-ЮЗ)")) return 247.5;
+        if (u.includes("(З-СЗ)")) return 292.5;
+        if (u.includes("(С-СЗ)")) return 337.5;
+        if (u.includes("(СИ)")) return 45;
+        if (u.includes("(ЮИ)")) return 135;
+        if (u.includes("(ЮЗ)")) return 225;
+        if (u.includes("(СЗ)")) return 315;
+        if (u.includes("СЕВЕРЕН") || u.includes("(С)")) return 0;
+        if (u.includes("ИЗТОЧЕН") || u.includes("(И)")) return 90;
+        if (u.includes("ЮЖЕН") || u.includes("(Ю)")) return 180;
+        if (u.includes("ЗАПАДЕН") || u.includes("(З)")) return 270;
+        return null;
+    }
+
+    function windArrowRotation(windDegree, windStr) {
+        let deg = Number(windDegree);
+        if (windDegree === null || windDegree === undefined || windDegree === "" || Number.isNaN(deg)) {
+            deg = degreeFromWindLabel(windStr);
+        }
+        if (deg === null || deg === undefined || Number.isNaN(Number(deg))) {
+            return null;
+        }
+        // SVG стрелката сочи изток при 0°. WeatherAPI wind_degree е откъде духа.
+        // +90° я завърта натам, накъдето вятърът носи.
+        return Number(deg) + 90;
+    }
+
+    function getWindArrowHtml(windStr, windDegree) {
+        let rotation = windArrowRotation(windDegree, windStr);
+        if (rotation === null) {
+            return "";
+        }
+        return `
+            <svg class="wind-arrow" viewBox="0 0 24 24" aria-hidden="true"
+                 style="transform: rotate(${rotation}deg);">
+                <path d="M3 12h14M13 6l8 6-8 6" fill="none" stroke="currentColor"
+                      stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/>
+            </svg>`;
+    }
+
+    function getWindWidget(windStr, windSpeed, windDegree, options) {
+        let withArrow = !options || options.arrow !== false;
+        let speedAsWords = options && options.speedAsWords;
+        let speedLabel = speedAsWords ? formatWindBeaufortBg(windSpeed) : formatWindSpeed(windSpeed);
+        let kmhLabel = formatWindSpeed(windSpeed);
+        let speedHtml = speedLabel
+            ? `<span class="wind-speed" title="${kmhLabel}">${speedLabel}</span>`
+            : "";
+        let arrowHtml = withArrow ? getWindArrowHtml(windStr, windDegree) : "";
+
+        if (!windStr || windStr.trim() === "" || windStr.includes("Няма данни")) {
+            return `<div class="wind-container">${arrowHtml || "💨"} ${speedHtml || "Няма данни"}</div>`;
+        }
+
+        return `
+            <div class="wind-container">
+                ${arrowHtml}
+                <span>${windStr}</span>
+                ${speedHtml}
+            </div>
+        `;
+    }
+
+    function loadAlerts() {
+        fetch('live.json?t=' + Date.now())
+            .then(res => res.json())
+            .then(data => {
+                const updated = document.getElementById('last-updated-container');
+                if (data.last_updated) {
+                    updated.innerHTML = `Последно синхронизиране с базата: ${formatBulgarianDateTime(data.last_updated)}`;
+                }
+                // Същият филтър като на началната страница: без Шатрово
+                const alerts = (data.alerts || []).filter(p => !(p.station || "").includes("Шатрово"));
+                document.getElementById('alerts-count').textContent = alerts.length;
+                const container = document.getElementById('alerts-container');
+                if (alerts.length === 0) {
+                    container.innerHTML = '<div class="no-alerts">🌱 През последните 48 часа няма замервания над екологичните норми на нито една станция.</div>';
+                    return;
+                }
+                let html = `<table><thead><tr>
+                    <th>Станция</th><th>Дата и час</th><th>PM2.5 (Норма 25)</th><th>PM10 (Норма 50)</th><th>Вятър</th>
+                    </tr></thead><tbody>`;
+                alerts.forEach(p => {
+                    const pm25Display = p.pm25 > 25 ? `<span class="badge">${round2(p.pm25)} µg/m³</span>` : round2(p.pm25) + " µg/m³";
+                    const pm10Display = p.pm10 > 50 ? `<span class="badge">${round2(p.pm10)} µg/m³</span>` : round2(p.pm10) + " µg/m³";
+                    const stationName = getDisplayStationName(p.station);
+                    html += `<tr class="${getRowColorClass(p.pm25, p.pm10)}">
+                        <td data-label="Станция"><a class="station-lbl station-link" href="station.html?name=${encodeURIComponent(p.station)}">📍 ${stationName}</a></td>
+                        <td data-label="Дата и час"><strong>${formatBulgarianDateTime(p.timestamp)}</strong></td>
+                        <td data-label="PM2.5 (норма 25)">${pm25Display}</td>
+                        <td data-label="PM10 (норма 50)">${pm10Display}</td>
+                        <td data-label="Вятър">${getWindWidget(p.wind_dir, p.wind_speed, p.wind_degree, { speedAsWords: true })}</td>
+                    </tr>`;
+                });
+                container.innerHTML = html + '</tbody></table>';
+            })
+            .catch(e => { document.getElementById('alerts-container').textContent = 'Грешка при зареждане: ' + e.message; });
+    }
+    loadAlerts();
+    setInterval(loadAlerts, 30000);
+</script>
+</body>
+</html>

@@ -13,6 +13,7 @@ import java.net.http.HttpResponse;
 import java.sql.*;
 import java.time.Instant;
 import java.time.LocalDateTime;
+import java.time.format.DateTimeFormatter;
 import java.time.ZoneId;
 import java.util.ArrayList;
 import java.util.HashMap;
@@ -47,6 +48,10 @@ public class SensorDataToWeb {
     private static final String DATA_URL =
             "https://meter.ac/gs/health/H82/data3.raw";
     private static final String JSON_PATH = "live.json";
+    // Отделна база само за брояча на превишенията (основната база не се променя)
+    private static final String EXCEEDANCE_DB_URL = System.getenv("RAILWAY_ENVIRONMENT") != null
+            ? "jdbc:sqlite:/app/data/exceedances.db"
+            : "jdbc:sqlite:exceedances.db";
     private static final ZoneId BG_ZONE = ZoneId.of("Europe/Sofia");
 
     public static void main(String[] args) {
@@ -96,6 +101,7 @@ public class SensorDataToWeb {
 
             server.createContext("/api/station", new StationHistoryHandler());
             server.createContext("/api/current", new CurrentHandler());
+            server.createContext("/api/recent", new RecentHandler());
 
             // ВРЕМЕННО: списък на файловете в /app/data с размери (за диагностика на заетото място)
             server.createContext("/list-data", exchange -> {
@@ -248,6 +254,92 @@ public class SensorDataToWeb {
                 1,
                 TimeUnit.MINUTES
         );
+
+        // Средночасови превишения на нормата за SO2 / NO2
+        scheduler.scheduleAtFixedRate(
+                SensorDataToWeb::checkHourlyExceedances,
+                1,
+                1,
+                TimeUnit.MINUTES
+        );
+    }
+
+    // =============================================================
+    // СРЕДНОЧАСОВИ ПРЕВИШЕНИЯ (SO2 > 350, NO2 > 200)
+    // Брояч, записан в таблица hourly_exceedance (оцелява рестарт).
+    // След отчетено превишение не се отчита ново през следващия час.
+    // =============================================================
+    private static final String BOBOV_DOL_STATION = "ТЕЦ Бобов дол - Големо село";
+    private static final double SO2_HOURLY_NORM = 350.0;
+    private static final double NO2_HOURLY_NORM = 200.0;
+    private static final int MIN_HOURLY_SAMPLES = 30;
+
+    private static void checkHourlyExceedances() {
+        try (Connection src = DriverManager.getConnection(DB_URL); // само четене от pollution
+             Connection conn = DriverManager.getConnection(EXCEEDANCE_DB_URL)) {
+            try (Statement st = conn.createStatement()) {
+                st.execute("CREATE TABLE IF NOT EXISTS hourly_exceedance (" +
+                        "id INTEGER PRIMARY KEY AUTOINCREMENT, " +
+                        "pollutant TEXT NOT NULL, " +
+                        "recorded_at TEXT NOT NULL, " +
+                        "avg_value REAL)");
+            }
+
+            LocalDateTime now = LocalDateTime.now(BG_ZONE);
+            DateTimeFormatter fmt = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss");
+            String cutoff = now.minusHours(1).format(fmt);
+
+            Double so2Avg = null, no2Avg = null;
+            int n = 0;
+            try (java.sql.PreparedStatement ps = src.prepareStatement(
+                    "SELECT AVG(so2) AS so2, AVG(no2) AS no2, COUNT(*) AS n FROM pollution " +
+                            "WHERE station_name = ? AND timestamp >= ?")) {
+                ps.setString(1, BOBOV_DOL_STATION);
+                ps.setString(2, cutoff);
+                try (ResultSet rs = ps.executeQuery()) {
+                    if (rs.next()) {
+                        n = rs.getInt("n");
+                        so2Avg = nullableDouble(rs, "so2");
+                        no2Avg = nullableDouble(rs, "no2");
+                    }
+                }
+            }
+            if (n < MIN_HOURLY_SAMPLES) {
+                return;
+            }
+
+            recordExceedanceIfNew(conn, "so2", so2Avg, SO2_HOURLY_NORM, now, fmt);
+            recordExceedanceIfNew(conn, "no2", no2Avg, NO2_HOURLY_NORM, now, fmt);
+        } catch (Exception e) {
+            System.err.println(getSofiaTime() + " ❌ Грешка при проверка на часови превишения: " + e.getMessage());
+        }
+    }
+
+    private static void recordExceedanceIfNew(Connection conn, String pollutant, Double avg,
+                                              double norm, LocalDateTime now,
+                                              DateTimeFormatter fmt) throws Exception {
+        if (avg == null || avg <= norm) {
+            return;
+        }
+        String last = null;
+        try (java.sql.PreparedStatement ps = conn.prepareStatement(
+                "SELECT MAX(recorded_at) FROM hourly_exceedance WHERE pollutant = ?")) {
+            ps.setString(1, pollutant);
+            try (ResultSet rs = ps.executeQuery()) {
+                if (rs.next()) last = rs.getString(1);
+            }
+        }
+        if (last != null && LocalDateTime.parse(last, fmt).isAfter(now.minusHours(1))) {
+            return; // вече отчетено през последния час
+        }
+        try (java.sql.PreparedStatement ps = conn.prepareStatement(
+                "INSERT INTO hourly_exceedance(pollutant, recorded_at, avg_value) VALUES(?,?,?)")) {
+            ps.setString(1, pollutant);
+            ps.setString(2, now.format(fmt));
+            ps.setDouble(3, avg);
+            ps.executeUpdate();
+        }
+        System.out.println(getSofiaTime() + " 🚨 Средночасово превишение на " + pollutant + ": " + avg);
     }
 
     // =============================================================
@@ -898,6 +990,64 @@ public class SensorDataToWeb {
     // =============================================================
 
 
+    // Заявка за последните замервания (Бобов дол - средни стойности за 5 минути)
+    private static String buildRecentQuery(int limit) {
+        final String BOBOV_DOL = "ТЕЦ Бобов дол - Големо село";
+        return
+                "WITH bobovdol_avg AS ( " +
+                        " SELECT " +
+                        "   strftime('%Y-%m-%d %H:', timestamp) || " +
+                        "   printf('%02d', " +
+                        "       (CAST(strftime('%M', timestamp) AS INTEGER) / 5) * 5" +
+                        "   ) || ':00' AS timestamp, " +
+                        "   station_name, " +
+                        "   AVG(pm25) AS pm25, " +
+                        "   AVG(pm10) AS pm10, " +
+                        "   AVG(temp) AS temp, " +
+                        "   AVG(humidity) AS humidity, " +
+                        "   AVG(pressure) AS pressure, " +
+                        "   AVG(wind_speed) AS wind_speed, " +
+                        "   AVG(wind_degree) AS wind_degree, " +
+                        "   COUNT(*) AS samples " +
+                        " FROM pollution " +
+                        " WHERE station_name = '" + BOBOV_DOL + "' " +
+                        " GROUP BY " +
+                        "   strftime('%Y-%m-%d %H:', timestamp), " +
+                        "   (CAST(strftime('%M', timestamp) AS INTEGER) / 5) " +
+                        " HAVING COUNT(*) = 5 " +
+                        ") " +
+
+                        "SELECT timestamp, pm25, pm10, temp, humidity, pressure, " +
+                        "       station_name, wind_dir, wind_speed, wind_degree " +
+                        "FROM pollution " +
+                        "WHERE station_name <> '" + BOBOV_DOL + "' " +
+
+                        "UNION ALL " +
+
+                        "SELECT timestamp, pm25, pm10, temp, humidity, pressure, " +
+                        "       station_name, NULL AS wind_dir, wind_speed, wind_degree " +
+                        "FROM bobovdol_avg " +
+
+                        "ORDER BY timestamp DESC " +
+                        "LIMIT " + limit;
+    }
+
+    // Мапва ред от заявката за последни замервания към JSON обект
+    private static Map<String, Object> recentRow(ResultSet rs) throws Exception {
+        Map<String, Object> row = new HashMap<>();
+        row.put("timestamp", rs.getString("timestamp"));
+        row.put("pm25", nullableDouble(rs, "pm25"));
+        row.put("pm10", nullableDouble(rs, "pm10"));
+        row.put("temp", nullableDouble(rs, "temp"));
+        row.put("humidity", nullableDouble(rs, "humidity"));
+        row.put("pressure", nullableDouble(rs, "pressure"));
+        row.put("station", rs.getString("station_name"));
+        row.put("wind_dir", rs.getString("wind_dir"));
+        row.put("wind_speed", nullableDouble(rs, "wind_speed"));
+        row.put("wind_degree", nullableDouble(rs, "wind_degree"));
+        return row;
+    }
+
     public static void exportDataToJson() {
 
         List<Map<String, Object>> alerts = new ArrayList<>();
@@ -954,43 +1104,7 @@ public class SensorDataToWeb {
          * Другите станции се показват както досега.
          * Бобов дол се показва със средни стойности за 5 минути.
          */
-        String queryRecent =
-                "WITH bobovdol_avg AS ( " +
-                        " SELECT " +
-                        "   strftime('%Y-%m-%d %H:', timestamp) || " +
-                        "   printf('%02d', " +
-                        "       (CAST(strftime('%M', timestamp) AS INTEGER) / 5) * 5" +
-                        "   ) || ':00' AS timestamp, " +
-                        "   station_name, " +
-                        "   AVG(pm25) AS pm25, " +
-                        "   AVG(pm10) AS pm10, " +
-                        "   AVG(temp) AS temp, " +
-                        "   AVG(humidity) AS humidity, " +
-                        "   AVG(pressure) AS pressure, " +
-                        "   AVG(wind_speed) AS wind_speed, " +
-                        "   AVG(wind_degree) AS wind_degree, " +
-                        "   COUNT(*) AS samples " +
-                        " FROM pollution " +
-                        " WHERE station_name = '" + BOBOV_DOL + "' " +
-                        " GROUP BY " +
-                        "   strftime('%Y-%m-%d %H:', timestamp), " +
-                        "   (CAST(strftime('%M', timestamp) AS INTEGER) / 5) " +
-                        " HAVING COUNT(*) = 5 " +
-                        ") " +
-
-                        "SELECT timestamp, pm25, pm10, temp, humidity, pressure, " +
-                        "       station_name, wind_dir, wind_speed, wind_degree " +
-                        "FROM pollution " +
-                        "WHERE station_name <> '" + BOBOV_DOL + "' " +
-
-                        "UNION ALL " +
-
-                        "SELECT timestamp, pm25, pm10, temp, humidity, pressure, " +
-                        "       station_name, NULL AS wind_dir, wind_speed, wind_degree " +
-                        "FROM bobovdol_avg " +
-
-                        "ORDER BY timestamp DESC " +
-                        "LIMIT 15";
+        String queryRecent = buildRecentQuery(15);
 
         try (Connection conn = DriverManager.getConnection(DB_URL);
              Statement stmt = conn.createStatement()) {
@@ -1237,9 +1351,84 @@ public class SensorDataToWeb {
                     }
                 }
 
+                // Последни (актуални) SO2/NO2 от станция ТЕЦ Бобов дол
+                Map<String, Object> latest = new HashMap<>();
+                try (java.sql.PreparedStatement ps = conn.prepareStatement(
+                        "SELECT timestamp, so2, no2 FROM pollution " +
+                                "WHERE station_name = 'ТЕЦ Бобов дол - Големо село' AND (so2 IS NOT NULL OR no2 IS NOT NULL) " +
+                                "ORDER BY timestamp DESC LIMIT 1")) {
+                    try (ResultSet rs = ps.executeQuery()) {
+                        if (rs.next()) {
+                            latest.put("so2", nullableDouble(rs, "so2"));
+                            latest.put("no2", nullableDouble(rs, "no2"));
+                            latest.put("timestamp", rs.getString("timestamp"));
+                        }
+                    }
+                }
+
+                // Брояч на средночасовите превишения
+                Map<String, Object> exceed = new HashMap<>();
+                exceed.put("so2", 0);
+                exceed.put("no2", 0);
+                try (Connection ec = DriverManager.getConnection(EXCEEDANCE_DB_URL);
+                     Statement es = ec.createStatement();
+                     ResultSet rs = es.executeQuery(
+                             "SELECT pollutant, COUNT(*) FROM hourly_exceedance GROUP BY pollutant")) {
+                    while (rs.next()) {
+                        exceed.put(rs.getString(1), rs.getInt(2));
+                    }
+                } catch (SQLException ignored) {
+                    // таблицата още не съществува
+                }
+
                 Map<String, Object> resp = new HashMap<>();
+                resp.put("exceedances", exceed);
                 resp.put("places", places);
                 resp.put("hourly", hourly);
+                resp.put("latest", latest);
+                body = new Gson().toJson(resp).getBytes(java.nio.charset.StandardCharsets.UTF_8);
+            } catch (Exception e) {
+                status = 500;
+                body = "{\"error\":\"db error\"}".getBytes(java.nio.charset.StandardCharsets.UTF_8);
+            }
+            exchange.sendResponseHeaders(status, body.length);
+            try (OutputStream os = exchange.getResponseBody()) { os.write(body); }
+        }
+    }
+
+    // =============================================================
+    // HTTP HANDLER ЗА ПОСЛЕДНИ ЗАМЕРВАНИЯ: /api/recent?limit=200
+    // =============================================================
+    static class RecentHandler implements HttpHandler {
+        @Override
+        public void handle(HttpExchange exchange) throws IOException {
+            exchange.getResponseHeaders().set("Content-Type", "application/json; charset=UTF-8");
+            if (!"GET".equalsIgnoreCase(exchange.getRequestMethod())) {
+                exchange.sendResponseHeaders(405, -1);
+                return;
+            }
+            int limit = 200;
+            String raw = exchange.getRequestURI().getRawQuery();
+            if (raw != null) {
+                for (String part : raw.split("&")) {
+                    if (part.startsWith("limit=")) {
+                        try { limit = Math.max(1, Math.min(500, Integer.parseInt(part.substring(6)))); }
+                        catch (NumberFormatException ignored) { }
+                    }
+                }
+            }
+            byte[] body;
+            int status = 200;
+            try (Connection conn = DriverManager.getConnection(DB_URL);
+                 Statement stmt = conn.createStatement();
+                 ResultSet rs = stmt.executeQuery(buildRecentQuery(limit))) {
+                List<Map<String, Object>> rows = new ArrayList<>();
+                while (rs.next()) {
+                    rows.add(recentRow(rs));
+                }
+                Map<String, Object> resp = new HashMap<>();
+                resp.put("last_updated", LocalDateTime.now(BG_ZONE).toString().replace("T", " "));
+                resp.put("recent", rows);
                 body = new Gson().toJson(resp).getBytes(java.nio.charset.StandardCharsets.UTF_8);
             } catch (Exception e) {
                 status = 500;

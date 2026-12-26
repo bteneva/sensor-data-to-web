@@ -25,13 +25,22 @@
         .badge { background: #e74c3c; color: white; padding: 3px 8px; border-radius: 4px; font-size: 13px; font-weight: bold; }
         a.station-link { text-decoration: none; cursor: pointer; display: inline-block; }
         a.station-link:hover { background: #d6eaf8; border-color: #85c1e9; }
-        .places-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 15px; }
+        .places-grid { display: flex; flex-wrap: wrap; gap: 15px; align-items: flex-start; }
+        .places-main { flex: 1 1 320px; min-width: 0; }
+        .places-side { flex: 3 1 640px; min-width: 0; display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 15px; }
         .place-box { border: 1px solid #e1e8ed; border-radius: 10px; padding: 12px 15px; background: #fcfdfe; }
         .place-box h4 { margin: 0 0 8px; color: #2c3e50; }
-        .place-box table { margin-bottom: 8px; }
+        .place-box table { margin-bottom: 8px; background: #fff; }
+        .place-box.alert-pink { background: #fadbd8; border-color: #f1948a; }
+        .place-box.alert-red { background: #e74c3c; border-color: #c0392b; }
+        .place-box.alert-red h4 { color: #fff; }
         .hourly-box { background: #eaf2f8; border: 1px solid #d4e6f1; border-radius: 10px; padding: 12px 15px; margin-bottom: 15px; font-weight: bold; color: #2c3e50; }
         .hourly-box span.val { color: #2980b9; }
         .station-lbl { font-weight: bold; color: #2c3e50; background: #eaf2f8; padding: 5px 10px; border-radius: 6px; font-size: 13px; border: 1px solid #d4e6f1; }
+        .all-alerts-btn { display: inline-block; padding: 10px 20px; border-radius: 6px; background: #e74c3c; color: #fff; text-decoration: none; font-weight: bold; }
+        .all-alerts-btn:hover { background: #c0392b; }
+        .realtime-btn { display: inline-block; padding: 10px 20px; border-radius: 6px; background: #3498db; color: #fff; text-decoration: none; font-weight: bold; }
+        .realtime-btn:hover { background: #2980b9; }
         .no-alerts { padding: 15px; text-align: center; color: #27ae60; font-weight: bold; background: #f0fdf4; border-radius: 6px; }
         .update-ts { font-size: 12px; color: #888; text-align: center; margin-top: 10px; }
 
@@ -194,6 +203,7 @@
     <div class="card">
         <h3 class="recent-title">⏱️ Последни 15 замервания в реално време (Хронологичен поток)</h3>
         <div id="recent-container"></div>
+        <p style="text-align:center;margin:15px 0 0;"><a class="realtime-btn" href="realtime.html">Замервания в реално време (Хронологичен поток)</a></p>
     </div>
 
 </div>
@@ -411,7 +421,7 @@ function refreshDashboard() {
                     </thead>
                     <tbody>`;
 
-                filteredAlerts.forEach(p => {
+                filteredAlerts.slice(0, 10).forEach(p => {
                     let pm25Display = p.pm25 > 25 ? `<span class="badge">${round2(p.pm25)} µg/m³</span>` : round2(p.pm25) + " µg/m³";
                     let pm10Display = p.pm10 > 50 ? `<span class="badge">${round2(p.pm10)} µg/m³</span>` : round2(p.pm10) + " µg/m³";
                     let stationName = p.station || "Неизвестна станция";
@@ -432,6 +442,7 @@ function refreshDashboard() {
                     </tr>`;
                 });
                 htmlAlerts += '</tbody></table>';
+                htmlAlerts += `<p style="text-align:center;margin:15px 0 0;"><a class="all-alerts-btn" href="alerts.html">Виж всички превишения за последните 48 часа (${filteredAlerts.length})</a></p>`;
                 alertsContainer.innerHTML = htmlAlerts;
             }
 
@@ -515,11 +526,26 @@ function refreshDashboard() {
                 if (d.error) throw new Error(d.error);
                 const h = d.hourly || {};
                 const hc = document.getElementById('hourly-container');
-                hc.innerHTML = (h.so2 !== undefined || h.no2 !== undefined)
-                    ? `<div class="hourly-box">Средночасова за последния час: SO₂ <span class="val">${round2(h.so2)} µg/m³</span> | NO₂ <span class="val">${round2(h.no2)} µg/m³</span></div>`
-                    : `<div class="hourly-box">Средночасова за последния час: няма данни</div>`;
+                const lt = d.latest || {};
+                // Цветово оцветяване: червено >= червен праг, жълто >= 100
+                const lvl = (v, red) => (v === null || v === undefined) ? '' :
+                    (v >= red ? 'background:#e74c3c;color:#fff;' : (v >= 100 ? 'background:#f1c40f;color:#2c3e50;' : ''));
+                const chip = (label, v, red) => `<span class="val" style="padding:2px 8px;border-radius:6px;${lvl(v, red)}">${label} ${round2(v)} µg/m³</span>`;
+                const hourlyHtml = (h.so2 !== undefined || h.no2 !== undefined)
+                    ? `Средночасова за последния час: ${chip('SO₂', h.so2, 350)} | ${chip('NO₂', h.no2, 200)}`
+                    : `Средночасова за последния час: няма данни`;
+                const latestHtml = (lt.so2 !== undefined || lt.no2 !== undefined)
+                    ? `Актуални: ${chip('SO₂', lt.so2, 350)} | ${chip('NO₂', lt.no2, 200)}`
+                    : `Актуални: няма данни`;
+                const ex = d.exceedances || {};
+                const exLine = (text, n) => n > 0
+                    ? `<div class="hourly-box" style="color:#c0392b;">${text}: <span class="val" style="color:#c0392b;">${n}</span></div>` : '';
+                const exceedHtml =
+                    exLine('Средночасови превишения на нормата за азотен диоксид', ex.no2 || 0) +
+                    exLine('Средночасови превишения на нормата за серен диоксид', ex.so2 || 0);
+                hc.innerHTML = exceedHtml + `<div class="hourly-box" style="display:flex;flex-wrap:wrap;gap:10px 40px;"><div>${hourlyHtml}</div><div>${latestHtml}</div></div>`;
 
-                document.getElementById('places-container').innerHTML = d.places.map(pl => {
+                const placeBoxes = d.places.map(pl => {
                     const stationsHtml = pl.stations.map(st => {
                         const rowsHtml = st.rows.length === 0
                             ? '<tr><td colspan="3">Няма данни</td></tr>'
@@ -534,8 +560,26 @@ function refreshDashboard() {
                         return `<a class="station-lbl station-link" href="station.html?name=${encodeURIComponent(st.station)}">📍 ${st.station}</a>
                             <table><thead><tr><th>Час</th><th>PM2.5</th><th>PM10</th></tr></thead><tbody>${rowsHtml}</tbody></table>`;
                     }).join('');
-                    return `<div class="place-box"><h4>${pl.name}</h4>${stationsHtml}</div>`;
-                }).join('');
+                    // Цветът на населеното място се определя само от актуални измервания.
+                    // Измервания по-стари от 2 часа (например от станция без връзка)
+                    // не могат да задействат червен или розов сигнал.
+                    const nowMs = Date.now();
+                    const twoHoursMs = 2 * 60 * 60 * 1000;
+                    const recentRows = pl.stations.flatMap(st => st.rows).filter(r => {
+                        if (!r.timestamp) return false;
+                        // API timestamps are expected as YYYY-MM-DD HH:mm:ss (local time).
+                        const timestampMs = new Date(String(r.timestamp).replace(' ', 'T')).getTime();
+                        return Number.isFinite(timestampMs) && timestampMs <= nowMs &&
+                            (nowMs - timestampMs) <= twoHoursMs;
+                    });
+                    const severe = recentRows.filter(r => Number(r.pm25) > 50 || Number(r.pm10) > 100).length;
+                    const above = recentRows.filter(r => Number(r.pm25) > 25 || Number(r.pm10) > 50).length;
+                    const alertClass = severe >= 2 ? ' alert-red' : (above >= 2 ? ' alert-pink' : '');
+                    return `<div class="place-box${alertClass}"><h4>${pl.name}</h4>${stationsHtml}</div>`;
+                });
+                // Големо село отляво, останалите населени места отдясно
+                document.getElementById('places-container').innerHTML =
+                    `<div class="places-main">${placeBoxes[0]}</div><div class="places-side">${placeBoxes.slice(1).join('')}</div>`;
             })
             .catch(e => { document.getElementById('places-container').textContent = 'Грешка при зареждане: ' + e.message; });
     }
